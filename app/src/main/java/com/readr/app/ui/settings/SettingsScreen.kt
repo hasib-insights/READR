@@ -11,16 +11,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,12 +42,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.readr.app.di.AppContainer
 import com.readr.app.domain.model.AppPrefs
 import com.readr.app.domain.model.AppThemeMode
-import com.readr.app.domain.model.LibrarySort
-import com.readr.app.domain.model.LibraryViewMode
-import com.readr.app.domain.model.PaperTheme
-import com.readr.app.domain.model.ReaderFont
-import com.readr.app.domain.model.ReadingPrefs
-import com.readr.app.domain.model.TextureIntensity
 import com.readr.app.util.FileUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -58,18 +56,17 @@ private data class StorageInfo(
 }
 
 /**
- * Settings: appearance, reading defaults, library preferences, storage
- * information and the About/Privacy section.
+ * Settings, kept minimal: app appearance, storage and the About/Privacy
+ * note. Reading controls live in the reader's settings sheet, where they are
+ * used.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit) {
     val container = AppContainer.Local.current
     val prefsRepo = container.preferencesRepository
     val appPrefs by prefsRepo.appPrefs.collectAsStateWithLifecycle(initialValue = AppPrefs())
-    val readingPrefs by prefsRepo.readingPrefs.collectAsStateWithLifecycle(initialValue = ReadingPrefs())
     val scope = rememberCoroutineScope()
-    fun update(block: suspend () -> Unit) = scope.launch { block() }
 
     val context = LocalContext.current
     var showStorage by remember { mutableStateOf(false) }
@@ -88,13 +85,20 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
             .padding(horizontal = 16.dp)
     ) {
-        Text(
-            "Settings",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
-        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text("Settings", style = MaterialTheme.typography.titleMedium)
+        }
 
         GroupCard("Appearance") {
             Text("App theme", style = MaterialTheme.typography.bodyLarge)
@@ -102,95 +106,8 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
                 for (mode in AppThemeMode.entries) {
                     FilterChip(
                         selected = appPrefs.appThemeMode == mode,
-                        onClick = { update { prefsRepo.setAppThemeMode(mode) } },
+                        onClick = { scope.launch { prefsRepo.setAppThemeMode(mode) } },
                         label = { Text(mode.label) },
-                        modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
-                    )
-                }
-            }
-        }
-
-        GroupCard("Reading defaults") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Default paper", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        readingPrefs.paperTheme.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = onOpenPaperStudio) { Text("Open Paper Studio") }
-            }
-            FlowRow {
-                for (theme in PaperTheme.entries) {
-                    FilterChip(
-                        selected = readingPrefs.paperTheme == theme,
-                        onClick = { update { prefsRepo.setPaperTheme(theme) } },
-                        label = { Text(theme.label.substringBefore(" Paper").substringBefore(" Mode")) },
-                        modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
-                    )
-                }
-            }
-            Text("Texture intensity", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
-            FlowRow {
-                for (intensity in TextureIntensity.entries) {
-                    FilterChip(
-                        selected = readingPrefs.textureIntensity == intensity,
-                        onClick = { update { prefsRepo.setTextureIntensity(intensity) } },
-                        label = { Text(intensity.label) },
-                        modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
-                    )
-                }
-            }
-            Text("Default font", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
-            FlowRow {
-                for (font in ReaderFont.entries) {
-                    FilterChip(
-                        selected = readingPrefs.font == font,
-                        onClick = { update { prefsRepo.setFont(font) } },
-                        label = { Text(font.label) },
-                        modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
-                    )
-                }
-            }
-            Text(
-                "Default font size · ${readingPrefs.fontSizeSp} sp",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            Slider(
-                value = readingPrefs.fontSizeSp.toFloat(),
-                onValueChange = { update { prefsRepo.setFontSize(it.toInt()) } },
-                valueRange = 12f..30f,
-                steps = 17,
-            )
-        }
-
-        GroupCard("Library") {
-            Text("Default view", style = MaterialTheme.typography.bodyLarge)
-            FlowRow {
-                FilterChip(
-                    selected = appPrefs.libraryView == LibraryViewMode.GRID,
-                    onClick = { update { prefsRepo.setLibraryView(LibraryViewMode.GRID) } },
-                    label = { Text("Grid") },
-                    modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
-                )
-                FilterChip(
-                    selected = appPrefs.libraryView == LibraryViewMode.LIST,
-                    onClick = { update { prefsRepo.setLibraryView(LibraryViewMode.LIST) } },
-                    label = { Text("List") },
-                    modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
-                )
-            }
-            Text("Sort by", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
-            FlowRow {
-                for (sort in LibrarySort.entries) {
-                    FilterChip(
-                        selected = appPrefs.librarySort == sort,
-                        onClick = { update { prefsRepo.setLibrarySort(sort) } },
-                        label = { Text(sort.label) },
                         modifier = Modifier.padding(end = 8.dp, bottom = 4.dp),
                     )
                 }
@@ -202,7 +119,7 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("READR uses ${FileUtils.humanSize(storage.total)}", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Imported documents ${FileUtils.humanSize(storage.documents)} · Covers ${FileUtils.humanSize(storage.covers)} · Database ${FileUtils.humanSize(storage.database)}",
+                        "Covers ${FileUtils.humanSize(storage.covers)} · Database ${FileUtils.humanSize(storage.database)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -215,7 +132,7 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
             val version = remember {
                 runCatching {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                }.getOrNull() ?: "1.0.0"
+                }.getOrNull() ?: "1.1.0"
             }
             Text("READR $version", style = MaterialTheme.typography.bodyLarge)
             Text(
@@ -226,9 +143,10 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             Text(
                 "READR is fully offline: no login, no ads, no analytics, no tracking and no " +
-                    "internet permission. Your documents and reading data never leave this device. " +
-                    "Imported files are copied into the app's private storage so your library keeps " +
-                    "working even if the original file moves.",
+                    "internet permission. Documents are read in place through Android's file " +
+                    "picker — nothing is copied out of your storage or sent anywhere. Only the " +
+                    "text you explicitly translate (via your browser) leaves the device, and " +
+                    "only when you tap Translate.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -240,7 +158,7 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
             )
         }
 
-        Spacer(Modifier.height(90.dp))
+        Spacer(Modifier.height(60.dp))
     }
 
     if (showStorage) {
@@ -249,12 +167,11 @@ fun SettingsScreen(onOpenPaperStudio: () -> Unit) {
             title = { Text("Manage storage") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Imported documents: ${FileUtils.humanSize(storage.documents)}")
-                    Text("Generated covers: ${FileUtils.humanSize(storage.covers)}")
+                    Text("Covers: ${FileUtils.humanSize(storage.covers)}")
                     Text("Library database: ${FileUtils.humanSize(storage.database)}")
                     Text(
-                        "Clearing covers frees space; covers regenerate when needed. " +
-                            "To free the most space, remove documents you no longer read.",
+                        "READR keeps no copies of your documents. Clearing covers frees a " +
+                            "little space; covers regenerate automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

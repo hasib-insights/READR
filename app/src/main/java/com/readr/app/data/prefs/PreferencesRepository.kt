@@ -10,12 +10,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.readr.app.domain.model.AppPrefs
 import com.readr.app.domain.model.AppThemeMode
-import com.readr.app.domain.model.LibrarySort
-import com.readr.app.domain.model.LibraryViewMode
 import com.readr.app.domain.model.PaperTheme
 import com.readr.app.domain.model.ReaderFont
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.TextureIntensity
+import com.readr.app.util.Translate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,8 +47,8 @@ class PreferencesRepository(private val context: Context) {
         val pdfDarkFilter = booleanPreferencesKey("pdf_dark_filter")
         val pdfFitWidth = booleanPreferencesKey("pdf_fit_width")
         val appThemeMode = stringPreferencesKey("app_theme_mode")
-        val libraryView = stringPreferencesKey("library_view")
-        val librarySort = stringPreferencesKey("library_sort")
+        val translateSource = stringPreferencesKey("translate_source")
+        val translateTarget = stringPreferencesKey("translate_target")
     }
 
     private inline fun <reified E : Enum<E>> Preferences.getEnum(
@@ -79,9 +78,15 @@ class PreferencesRepository(private val context: Context) {
     val appPrefs: Flow<AppPrefs> = context.dataStore.data.map { p ->
         AppPrefs(
             appThemeMode = p.getEnum(Keys.appThemeMode, AppThemeMode.SYSTEM),
-            libraryView = p.getEnum(Keys.libraryView, LibraryViewMode.GRID),
-            librarySort = p.getEnum(Keys.librarySort, LibrarySort.LAST_OPENED),
         )
+    }
+
+    val translateSource: Flow<String> = context.dataStore.data.map { p ->
+        p[Keys.translateSource] ?: Translate.AUTO
+    }
+
+    val translateTarget: Flow<String> = context.dataStore.data.map { p ->
+        p[Keys.translateTarget] ?: "en"
     }
 
     suspend fun setPaperTheme(value: PaperTheme) = edit { it[Keys.paperTheme] = value.name }
@@ -111,8 +116,8 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setPdfDarkFilter(value: Boolean) = edit { it[Keys.pdfDarkFilter] = value }
     suspend fun setPdfFitWidth(value: Boolean) = edit { it[Keys.pdfFitWidth] = value }
     suspend fun setAppThemeMode(value: AppThemeMode) = edit { it[Keys.appThemeMode] = value.name }
-    suspend fun setLibraryView(value: LibraryViewMode) = edit { it[Keys.libraryView] = value.name }
-    suspend fun setLibrarySort(value: LibrarySort) = edit { it[Keys.librarySort] = value.name }
+    suspend fun setTranslateSource(value: String) = edit { it[Keys.translateSource] = value }
+    suspend fun setTranslateTarget(value: String) = edit { it[Keys.translateTarget] = value }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit(block)

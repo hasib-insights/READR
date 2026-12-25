@@ -271,8 +271,8 @@ fun DetailsScreen(
 
     if (confirmRemove) {
         ConfirmDialog(
-            title = "Remove from library",
-            text = "\"${current.title}\" and its copy will be removed from READR. The original file is untouched.",
+            title = "Remove from shelf",
+            text = "READR will stop showing \"${current.title}\" and release its access permission. The original file is never touched.",
             confirmLabel = "Remove",
             danger = true,
             onConfirm = { vm.remove(current.id) { onBack() } },

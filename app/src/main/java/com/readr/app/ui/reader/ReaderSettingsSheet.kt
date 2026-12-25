@@ -1,6 +1,8 @@
 package com.readr.app.ui.reader
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -28,10 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.readr.app.domain.model.EYE_COMFORT_BACKGROUNDS
+import com.readr.app.domain.model.EYE_COMFORT_TEXT_COLORS
 import com.readr.app.domain.model.PaperTheme
 import com.readr.app.domain.model.ReaderFont
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.TextureIntensity
+import com.readr.app.domain.model.readableTextColor
 import com.readr.app.ui.components.MiniPaperPreview
 import kotlinx.coroutines.launch
 
@@ -154,6 +160,45 @@ fun ReaderSettingsSheet(
                 },
                 valueRange = 0.4f..2.5f,
             )
+
+            // Custom page/text colours (formerly the standalone Eye Comfort
+            // screen) — picking a page colour keeps the text readable.
+            SheetLabel("Custom page colour")
+            FlowRow {
+                AutoColourChip(
+                    selected = prefs.customBackground == null,
+                    onClick = { update { vm.prefsRepo.setCustomBackground(null) } },
+                )
+                for (c in EYE_COMFORT_BACKGROUNDS) {
+                    ColourDot(
+                        color = c,
+                        selected = prefs.customBackground == c,
+                        onClick = {
+                            update {
+                                vm.prefsRepo.setCustomBackground(c)
+                                val text = prefs.customTextColor ?: prefs.paperTheme.text
+                                readableTextColor(c, text, EYE_COMFORT_TEXT_COLORS)?.let {
+                                    vm.prefsRepo.setCustomTextColor(it)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            SheetLabel("Custom text colour")
+            FlowRow {
+                AutoColourChip(
+                    selected = prefs.customTextColor == null,
+                    onClick = { update { vm.prefsRepo.setCustomTextColor(null) } },
+                )
+                for (c in EYE_COMFORT_TEXT_COLORS) {
+                    ColourDot(
+                        color = c,
+                        selected = prefs.customTextColor == c,
+                        onClick = { update { vm.prefsRepo.setCustomTextColor(c) } },
+                    )
+                }
+            }
 
             if (isPdf) {
                 Spacer(Modifier.height(20.dp))
@@ -278,4 +323,37 @@ private fun SwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onChecked)
     }
+}
+
+@Composable
+private fun ColourDot(color: Long, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(end = 8.dp, bottom = 6.dp)
+            .size(30.dp)
+            .background(Color(color), RoundedCornerShape(8.dp))
+            .border(
+                if (selected) 2.dp else 1.dp,
+                if (selected) SageBorder else Color(0x33000000),
+                RoundedCornerShape(8.dp),
+            )
+            .clickable(onClick = onClick),
+    )
+}
+
+@Composable
+private fun AutoColourChip(selected: Boolean, onClick: () -> Unit) {
+    Text(
+        "Paper default",
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier
+            .padding(end = 8.dp, bottom = 6.dp)
+            .border(
+                1.dp,
+                if (selected) SageBorder else MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }

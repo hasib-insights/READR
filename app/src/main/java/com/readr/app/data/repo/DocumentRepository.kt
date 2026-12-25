@@ -1,5 +1,6 @@
 package com.readr.app.data.repo
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.readr.app.data.db.BookmarkEntity
 import com.readr.app.data.db.ReadrDatabase
@@ -12,11 +13,12 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Repository over documents + bookmarks, plus the file management for the
- * imported copies and generated covers.
+ * Repository over documents + bookmarks, plus the file management for
+ * generated covers, legacy imported copies and SAF session files.
  */
 class DocumentRepository(
     database: ReadrDatabase,
+    private val appContext: Context,
     private val documentsDir: File,
     private val coversDir: File,
 ) {
@@ -54,12 +56,27 @@ class DocumentRepository(
     suspend fun setFavorite(id: Long, favorite: Boolean) =
         documentDao.setFavorite(id, favorite)
 
-    /** Removes a document from the library together with its files and bookmarks. */
+    /**
+     * Removes a document from the library together with its bookmarks,
+     * generated cover and local files. For documents read in place through
+     * SAF, the persisted read permission is released so the user stays in
+     * control of file access — the original file itself is never touched.
+     */
     suspend fun remove(id: Long): ReadrDocument? {
         val doc = get(id) ?: return null
         bookmarkDao.deleteForDocument(id)
         documentDao.deleteById(id)
-        File(doc.filePath).delete()
+        if (doc.isSaf) {
+            runCatching {
+                appContext.contentResolver.releasePersistableUriPermission(
+                    android.net.Uri.parse(doc.contentUri),
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
+        // For legacy documents this is the private copy; for SAF documents it
+        // is the transient session working copy (safe to delete either way).
+        if (doc.filePath.isNotBlank()) File(doc.filePath).delete()
         doc.coverPath?.let { File(it).delete() }
         return doc
     }

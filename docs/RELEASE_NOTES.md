@@ -1,3 +1,84 @@
+# READR 1.1.0 — stability fixes, open-in-place, minimalist redesign
+
+Fix the bugs first, then simplify. This release does exactly that.
+
+## Stability: the second-document bug is fixed
+
+Three independent root causes were identified by inspecting the existing
+code (no guesswork) and each is fixed:
+
+1. **Opening froze the app** — document parsing (EPUB/DOCX engines, TXT
+   scanning, PDF renderer startup) ran on the UI thread. The first file
+   happened to be small; the second could freeze the screen for seconds or
+   trigger an ANR. *All opening and parsing work now runs on a background
+   thread.*
+2. **Hard crash when leaving a PDF** — closing a document recycled cached
+   page bitmaps that the outgoing reading screen could still be drawing
+   ("Canvas: trying to use a recycled bitmap"). *Close no longer recycles;
+   memory is reclaimed safely right after the screen is gone.*
+3. **Text documents corrupted after switching** — a shared cache closed TXT
+   file handles while the document could still be alive on the back stack.
+   *Handle ownership moved to the reading session; the cache only holds
+   handle-free, in-memory documents.*
+
+A cancellation guard additionally ensures no resource can be created after
+the reader has been dismissed, and every resource is closed exactly once.
+
+## Documents now open in place (Storage Access Framework)
+
+- "Open Document" uses Android's system file picker
+  (`ACTION_OPEN_DOCUMENT`); READR stores the document's content URI together
+  with a **persistable read permission**, so it reopens without asking
+  again — and the user can revoke access from the system settings at any
+  time.
+- **PDFs render straight from the content URI — zero copies.**
+- EPUB, DOCX and TXT need random access, so they use a transient working
+  copy in the app CACHE that is deleted the moment the reading session
+  ends. The original file is never modified and never copied into permanent
+  storage.
+- Removing a book from the shelf releases its access permission.
+- READR still has **no INTERNET permission**: nothing is uploaded, ever.
+
+## Minimalist redesign
+
+- **The bottom navigation is gone** (four tabs → none). Paper Studio and
+  Eye Comfort live inside the reader's settings sheet — the same paper
+  cards, texture chips, custom page/text colours (WCAG-checked), warm mode,
+  brightness and gesture sensitivity, exactly where reading happens.
+- **Home** is three things: the name and tagline, one "Open Document"
+  button, and the bookshelf of recently opened documents (tap to read,
+  long-press for Details / Remove).
+- **The reading screen** keeps its chrome-on-tap design; the zoom buttons
+  were removed (pinch and double-tap remain) and the page slider, chapter
+  navigation and settings stay one tap away. Portrait and landscape both
+  supported.
+
+## Gesture refinements
+
+- Pinch zoom stays anchored between your fingers; **double-tap zoom now
+  anchors on the tap point** (what is under your finger stays under it).
+- **Long-press a paragraph** (EPUB, DOCX, TXT) to select it: a small menu
+  offers **Copy**, **Translate** and **Highlight** (saved as a bookmark).
+  Long-press never fires while scrolling.
+- Left-edge vertical swipe adjusts reading brightness, restored on exit.
+
+## Google Translate — official, keyless, opt-in
+
+Translate opens the **official Google Translate web app**
+(translate.google.com) in your browser with the selected text prefilled;
+source and target languages are chosen in READR and remembered. READR holds
+no API keys, does not scrape anything, and adds no internet permission —
+your browser makes the request, with exactly the text you selected and
+nothing else.
+
+## Files
+
+- `READR.apk` — signed release APK (Android 7.0+), **same release key as
+  1.0.1/1.0.2**, so it installs as a normal update over them.
+- `READR.apk.sha256` — checksum to verify your download.
+
+---
+
 # READR 1.0.2 — bug-fix release
 
 One fix, no new features and no design changes.

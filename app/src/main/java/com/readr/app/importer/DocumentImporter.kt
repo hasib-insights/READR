@@ -13,10 +13,11 @@ import com.readr.app.engine.epub.EpubEngine
 import com.readr.app.engine.pdf.PdfReader
 import com.readr.app.engine.txt.TxtEngine
 import com.readr.app.util.FileUtils
+import com.readr.app.util.Translate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.zip.ZipFile
+import java.io.FileNotFoundException
 
 data class ParsedDocument(
     val title: String?,
@@ -27,14 +28,21 @@ data class ParsedDocument(
 )
 
 /**
- * Imports documents through the Storage Access Framework: copies the file
- * into app-private storage (so the library keeps working after the source
- * moves), extracts metadata, and generates a cover.
+ * Opens documents through the Storage Access Framework — in place. Since
+ * 1.1.0 READR does not copy documents into permanent storage:
+ *
+ *  - the picked [Uri] is stored together with a persistable read permission,
+ *    so the document reopens without asking again (the user stays in control
+ *    and can revoke access from the system file picker at any time);
+ *  - PDFs are read straight from the content URI through a
+ *    [ParcelFileDescriptor] — no copy at all;
+ *  - EPUB, DOCX and TXT need random access, so metadata extraction and later
+ *    reading use a transient working copy in the app CACHE that is deleted as
+ *    soon as it is no longer needed. The original file is never modified.
  */
 class DocumentImporter(
     private val context: Context,
     private val repository: DocumentRepository,
-    private val documentsDir: File,
     private val coversDir: File,
 ) {
 
@@ -58,41 +66,45 @@ class DocumentImporter(
 
     private suspend fun importOne(uri: Uri, displayName: String): Long? = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
+
+        // Persist the read grant so the document can be reopened without the
+        // picker. Providers that do not support it still work for this session.
+        runCatching {
+            resolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+
         val header = readHeader(resolver, uri)
         var format = FileUtils.sniffFormat(header, displayName)
 
-        val dest = repository.newDocumentFile(format?.extensions?.first() ?: "bin")
-        resolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
-        } ?: return@withContext null
-
-        // Ambiguous zip (PK header, unknown name): inspect the archive entries.
+        // Ambiguous zip (PK header, unknown name): inspect the archive entries
+        // directly from the stream — nothing is copied for the check.
         if (format == null) {
-            format = runCatching {
-                ZipFile(dest).use { zip ->
-                    FileUtils.sniffZipFormat(zip.entries().asSequence().map { it.name }.toList(), displayName)
-                }
-            }.getOrNull()
+            format = resolver.openInputStream(uri)?.use { input ->
+                Translate.sniffZipFormat(input, displayName)
+            }
         }
-        if (format == null) {
-            dest.delete()
-            throw IllegalArgumentException("Unsupported document format")
-        }
+        if (format == null) throw IllegalArgumentException("Unsupported document format")
 
         val parsed: ParsedDocument = when (format) {
-            DocumentFormat.PDF -> parsePdf(dest)
-            DocumentFormat.EPUB -> {
-                val book = EpubEngine.parse(dest)
-                ParsedDocument(book.title, book.author, book.coverBytes, null, book.document.wordCount)
+            DocumentFormat.PDF -> parsePdf(uri, resolver)
+            DocumentFormat.EPUB -> parseFromUri(uri, "epub") { temp ->
+                EpubEngine.parse(temp).let { book ->
+                    ParsedDocument(book.title, book.author, book.coverBytes, null, book.document.wordCount)
+                }
             }
-            DocumentFormat.DOCX -> {
-                val book = DocxEngine.parse(dest)
-                ParsedDocument(book.title, book.author, null, null, book.document.wordCount)
+            DocumentFormat.DOCX -> parseFromUri(uri, "docx") { temp ->
+                DocxEngine.parse(temp).let { book ->
+                    ParsedDocument(book.title, book.author, null, null, book.document.wordCount)
+                }
             }
-            DocumentFormat.TXT -> {
-                val doc = TxtEngine.parse(dest)
+            DocumentFormat.TXT -> parseFromUri(uri, "txt") { temp ->
+                val doc = TxtEngine.parse(temp)
+                val parsed = ParsedDocument(null, null, null, null, doc.wordCount)
                 doc.close()
-                ParsedDocument(null, null, null, null, doc.wordCount)
+                parsed
             }
         }
 
@@ -104,9 +116,11 @@ class DocumentImporter(
             author = parsed.author,
             format = format.name,
             fileName = displayName,
-            filePath = dest.path,
+            // No private copy is made: the document is read in place.
+            filePath = "",
+            contentUri = uri.toString(),
             coverPath = null,
-            sizeBytes = dest.length(),
+            sizeBytes = querySize(resolver, uri),
             pageCount = parsed.pageCount,
             wordCount = parsed.wordCount,
             addedAt = System.currentTimeMillis(),
@@ -121,8 +135,21 @@ class DocumentImporter(
         id
     }
 
-    private fun parsePdf(file: File): ParsedDocument {
-        PdfReader(file).use { reader ->
+    /** Runs a parse against a transient cache copy, deleted immediately after. */
+    private fun <T> parseFromUri(uri: Uri, ext: String, block: (File) -> T): T {
+        val temp = File.createTempFile("readr_parse", ".$ext", context.cacheDir)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+            } ?: throw FileNotFoundException("Cannot open $uri")
+            return block(temp)
+        } finally {
+            runCatching { temp.delete() }
+        }
+    }
+
+    private fun parsePdf(uri: Uri, resolver: android.content.ContentResolver): ParsedDocument {
+        PdfReader(uri, resolver).use { reader ->
             val coverBitmap = runCatching {
                 reader.renderPage(0, 480)
             }.getOrNull()
@@ -169,6 +196,15 @@ class DocumentImporter(
         } ?: ByteArray(0)
     }
 
+    private fun querySize(resolver: android.content.ContentResolver, uri: Uri): Long = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else 0L
+            } else 0L
+        } ?: 0L
+    }.getOrDefault(0L)
+
     private fun queryDisplayName(uri: Uri): String? {
         return runCatching {
             context.contentResolver.query(
@@ -184,7 +220,7 @@ class DocumentImporter(
 
     private fun readableError(e: Exception): String = when (e) {
         is SecurityException -> "file access denied"
-        is java.io.FileNotFoundException -> "file not found"
+        is FileNotFoundException -> "file not found"
         is IllegalArgumentException -> e.message ?: "unsupported format"
         is java.io.IOException -> e.message ?: "read error"
         else -> e.message?.take(80) ?: "import failed"

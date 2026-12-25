@@ -11,6 +11,8 @@ data class ReadrDocument(
     val author: String?,
     val format: DocumentFormat,
     val filePath: String,
+    /** SAF content URI when the document is read in place (no copy). */
+    val contentUri: String? = null,
     val coverPath: String?,
     val sizeBytes: Long,
     val pageCount: Int?,
@@ -22,7 +24,10 @@ data class ReadrDocument(
     val favorite: Boolean,
     val position: ReadingPosition,
 ) {
-    val fileExists: Boolean get() = File(filePath).exists()
+    /** Documents opened in place keep their bytes in the original file. */
+    val isSaf: Boolean get() = contentUri != null
+
+    val fileExists: Boolean get() = !isSaf && File(filePath).exists()
 
     /** Short human description of the document length, e.g. "248 pages". */
     val lengthLabel: String?

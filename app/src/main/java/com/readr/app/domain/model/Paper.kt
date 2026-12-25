@@ -82,15 +82,6 @@ enum class AppThemeMode(val label: String) {
     DARK("Dark"),
 }
 
-enum class LibraryViewMode { GRID, LIST }
-
-enum class LibrarySort(val label: String) {
-    TITLE("Title"),
-    ADDED("Recently added"),
-    LAST_OPENED("Last opened"),
-    FORMAT("Format"),
-}
-
 /**
  * Everything that controls how a document is read.
  */
@@ -115,6 +106,4 @@ data class ReadingPrefs(
 
 data class AppPrefs(
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val libraryView: LibraryViewMode = LibraryViewMode.GRID,
-    val librarySort: LibrarySort = LibrarySort.LAST_OPENED,
 )

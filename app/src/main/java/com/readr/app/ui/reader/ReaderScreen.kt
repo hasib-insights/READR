@@ -40,8 +40,6 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.ZoomIn
-import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -124,13 +122,15 @@ private fun ReaderReady(
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChapters by rememberSaveable { mutableStateOf(false) }
+    var translateText by rememberSaveable { mutableStateOf<String?>(null) }
 
     // System back closes the reader's own panels first (the sheets handle it
     // too; this is the safety net that keeps back predictable) and only then
     // lets the NavHost pop the reader.
-    BackHandler(enabled = showSettings || showChapters) {
+    BackHandler(enabled = showSettings || showChapters || translateText != null) {
         showSettings = false
         showChapters = false
+        translateText = null
     }
 
     val isPdf = content is ReaderContent.Pdf
@@ -209,9 +209,6 @@ private fun ReaderReady(
                 pagerState = pagerState,
                 zoom = zoom,
                 onTap = { chromeVisible = !chromeVisible },
-                onZoomAnchor = {
-                    zoom.floatValue = if (zoom.floatValue > 1.05f) 1f else 2.4f
-                },
             )
 
             is ReaderContent.Text -> TextContent(
@@ -221,6 +218,7 @@ private fun ReaderReady(
                 listState = listState,
                 textColor = paperText,
                 onToggleChrome = { chromeVisible = !chromeVisible },
+                onTranslate = { translateText = it },
             )
         }
 
@@ -340,16 +338,6 @@ private fun ReaderReady(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = {
-                                    zoom.floatValue = (zoom.floatValue - 0.5f).coerceIn(1f, 5f)
-                                }) {
-                                    Icon(Icons.Filled.ZoomOut, "Zoom out", tint = chromeText)
-                                }
-                                IconButton(onClick = {
-                                    zoom.floatValue = (zoom.floatValue + 0.5f).coerceIn(1f, 5f)
-                                }) {
-                                    Icon(Icons.Filled.ZoomIn, "Zoom in", tint = chromeText)
-                                }
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     Text(
                                         "Page ${pagerState.currentPage + 1} of ${content.pageCount}",
@@ -436,6 +424,14 @@ private fun ReaderReady(
             brightness = brightness,
             onBrightnessChange = applyBrightness,
             onDismiss = { showSettings = false },
+        )
+    }
+
+    translateText?.let { selection ->
+        TranslateSheet(
+            text = selection,
+            prefsRepo = vm.prefsRepo,
+            onDismiss = { translateText = null },
         )
     }
 

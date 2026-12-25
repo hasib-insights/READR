@@ -41,7 +41,7 @@ device.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.0.2** (released 2026-11-20) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.1.0** (released 2026-12-25) · Requires Android 7.0 (API 24) or newer.
 
 > Releases are signed with the READR release key. Devices still running the
 > original **1.0.0** build need a one-time uninstall before installing 1.0.1+;
@@ -49,9 +49,10 @@ Current version: **1.0.2** (released 2026-11-20) · Requires Android 7.0 (API 24
 
 ## Main features
 
-- **My Library** — a personal bookshelf with Continue Reading, Favorites,
-  recently imported documents, grid & list views, search, sorting by title /
-  date / format / last opened and filtering by PDF, EPUB, DOCX and TXT.
+- **Home** — READR, "A Better Way to Read.", one **Open Document** action
+  and a clean bookshelf of recently opened documents. Documents open **in
+  place** through the Storage Access Framework: no copying, no uploading,
+  access you can revoke at any time.
 - **Reading Room** — a distraction-free reader: chrome hides while you read,
   the app resumes exactly where you stopped, and page & chapter navigation is
   always one tap away.
@@ -62,6 +63,9 @@ Current version: **1.0.2** (released 2026-11-20) · Requires Android 7.0 (API 24
   and family, line spacing, margins and brightness controls.
 - **Bookmarks & progress** — bookmark any page or paragraph, track reading
   progress per document, continue any book in one tap.
+- **Selection actions** — long-press a paragraph in EPUB, DOCX or TXT to
+  copy it, highlight it, or translate it through the official Google
+  Translate web app (keyless, opt-in, only the selected text is sent).
 - **Brightness gesture** — optional vertical swipe along the left edge to
   adjust brightness, with a temporary indicator and sensitivity settings.
 - **Document details** — cover, title, author, format, size, length, import
@@ -73,7 +77,7 @@ Current version: **1.0.2** (released 2026-11-20) · Requires Android 7.0 (API 24
 
 | Format | Engine | Capabilities |
 | --- | --- | --- |
-| PDF | Android `PdfRenderer` | Smooth streamed page rendering, fit-width / whole-page, pinch zoom in & out (finger-anchored), double-tap & button zoom, pan, page navigation, bookmarks, dark rendering filter |
+| PDF | Android `PdfRenderer` | Smooth streamed page rendering, fit-width / whole-page, pinch zoom in & out (finger-anchored), double-tap zoom anchored on the tap, pan, page navigation, bookmarks, dark rendering filter |
 | EPUB 2/3 | Built-in EPUB engine | Package/spine parsing, chapter navigation, TOC titles, inline images, adjustable typography & paper |
 | DOCX | Built-in OOXML reader | Paragraphs & headings via outline levels, bold/italic/underline, list items, simple tables |
 | TXT | Built-in chunked loader | Encoding detection (UTF-8/16, GBK, Windows-1252), streamed paragraph loading for large files, full typography controls |
@@ -117,8 +121,9 @@ READR is offline-first by design:
 - No mandatory login, no accounts.
 - No advertisements, no analytics or tracking SDKs.
 - No internet permission — the app physically cannot upload anything.
-- Documents are copied into app-private storage; metadata and preferences
-  stay local.
+- Documents are read **in place** through the Storage Access Framework —
+  nothing is copied out of your storage; metadata and preferences stay
+  local.
 - Crash logs are written locally only if a crash occurs; nothing is sent
   automatically.
 
@@ -131,7 +136,8 @@ See [docs/PRIVACY.md](docs/PRIVACY.md) for the full statement.
    (or build it yourself below).
 2. Open the APK on your Android 7.0+ device and allow installing from that
    source when asked.
-3. Tap **Import** in READR and pick a PDF, EPUB, DOCX or TXT file.
+3. Tap **Open Document** in READR and pick a PDF, EPUB, DOCX or TXT file —
+   it opens right where it lives.
 
 ### Building from source
 
@@ -167,6 +173,13 @@ collections, more paper themes.
 
 ## Release history
 
+- **1.1.0** (2026-12-25) — stability: second-document freezes and crashes
+  fixed (background parsing, display-safe PDF close, correct resource
+  ownership); documents open **in place** through the Storage Access
+  Framework (no copying, persistable access); minimalist redesign (bottom
+  navigation removed, reading controls live in the reader); long-press
+  selection with Copy / Translate / Highlight; official keyless Google
+  Translate. ([notes](docs/RELEASE_NOTES.md))
 - **1.0.2** (2026-11-20) — Paper Studio paper colour cards now respond to
   taps; the selection outline is drawn on top of the paper preview; choosing
   a paper clears any stale Eye Comfort custom colour in the same save.

@@ -17,6 +17,7 @@ internal fun DocumentEntity.toDomain(json: Json): ReadrDocument? {
         author = author,
         format = format,
         filePath = filePath,
+        contentUri = contentUri,
         coverPath = coverPath,
         sizeBytes = sizeBytes,
         pageCount = pageCount,

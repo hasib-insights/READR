@@ -49,15 +49,17 @@ private fun darkFilter(): ColorFilter = ColorFilter.colorMatrix(
     )
 )
 
-/** Zoom bounds shared by pinch gestures, the toolbar buttons and double-tap. */
+/** Zoom bounds shared by pinch gestures and double-tap. */
 internal const val PDF_MIN_ZOOM = 1f
 internal const val PDF_MAX_ZOOM = 5f
+internal const val PDF_DOUBLE_TAP_ZOOM = 2.4f
 
 /**
  * PDF reading surface: framework PdfRenderer page by page in a pager, with
- * pinch zoom in AND out, double-tap zoom, zoom buttons, pan while zoomed, and
- * an optional dark rendering filter. The original PDF appearance is preserved
- * by default.
+ * pinch zoom in AND out, finger-anchored double-tap zoom, pan while zoomed,
+ * and an optional dark rendering filter. Zoom lives entirely here — page
+ * navigation (the pager) is disabled while zoomed so the two gestures can
+ * never fight over the same drag.
  */
 @Composable
 fun PdfContent(
@@ -67,7 +69,6 @@ fun PdfContent(
     pagerState: PagerState,
     zoom: MutableState<Float>,
     onTap: () -> Unit,
-    onZoomAnchor: (Offset) -> Unit,
 ) {
     val pan = remember { mutableStateOf(Offset.Zero) }
 
@@ -104,6 +105,28 @@ fun PdfContent(
             }
         }
 
+        // Double-tap zooms to a comfortable reading level anchored on the tap
+        // point (what is under your finger stays under your finger); tapping
+        // while zoomed returns to fit-width.
+        val onDoubleTapZoom: (Offset) -> Unit = { centroid ->
+            val current = zoom.value
+            val target = if (current > 1.05f) PDF_MIN_ZOOM else PDF_DOUBLE_TAP_ZOOM
+            if (target <= PDF_MIN_ZOOM + 0.02f) {
+                zoom.value = PDF_MIN_ZOOM
+                pan.value = Offset.Zero
+            } else {
+                val ratio = target / current
+                val anchor = centroid - Offset(viewportWpx / 2f, viewportHpx / 2f)
+                val maxX = viewportWpx * (target - 1f) / 2f
+                val maxY = viewportHpx * (target - 1f) / 2f
+                pan.value = Offset(
+                    (anchor.x * (1f - ratio) + pan.value.x * ratio).coerceIn(-maxX, maxX),
+                    (anchor.y * (1f - ratio) + pan.value.y * ratio).coerceIn(-maxY, maxY),
+                )
+                zoom.value = target
+            }
+        }
+
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
@@ -119,7 +142,7 @@ fun PdfContent(
                 zoom = zoom,
                 pan = pan,
                 onTap = onTap,
-                onDoubleTap = onZoomAnchor,
+                onDoubleTap = onDoubleTapZoom,
             )
         }
     }

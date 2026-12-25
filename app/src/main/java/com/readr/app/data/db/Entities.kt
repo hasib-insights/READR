@@ -12,6 +12,12 @@ data class DocumentEntity(
     val format: String,
     val fileName: String,
     val filePath: String,
+    /**
+     * SAF content URI for documents the user opened in place (no copy).
+     * Null for documents imported by older READR versions, which keep a
+     * private copy in [filePath].
+     */
+    val contentUri: String? = null,
     val coverPath: String?,
     val sizeBytes: Long,
     val pageCount: Int?,
