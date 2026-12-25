@@ -3,12 +3,22 @@ package com.readr.app.ui.reader
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.readr.app.domain.model.ReadingMode
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.engine.pdf.PdfReader
 import kotlinx.coroutines.Dispatchers
@@ -55,95 +66,84 @@ internal const val PDF_MAX_ZOOM = 5f
 internal const val PDF_DOUBLE_TAP_ZOOM = 2.4f
 
 /**
- * PDF reading surface: framework PdfRenderer page by page in a pager, with
- * pinch zoom in AND out, finger-anchored double-tap zoom, pan while zoomed,
- * and an optional dark rendering filter. Zoom lives entirely here — page
- * navigation (the pager) is disabled while zoomed so the two gestures can
- * never fight over the same drag.
+ * PDF reading surface, in either navigation mode:
+ *
+ *  - **Horizontal**: one page at a time in a pager, swipe to turn.
+ *  - **Vertical**: pages stacked in a lazy column, finger drag scrolls, pages
+ *    render on demand so a large PDF never loads fully into memory.
+ *
+ * Both paths reuse [PdfPageView] with the same pinch zoom in AND out, finger-
+ * anchored double-tap zoom and pan. The transform gesture only claims the
+ * pointer stream while a pinch is happening or the page is already zoomed —
+ * a plain one-finger drag at zoom 1 stays unconsumed so the column/pager can
+ * scroll — which is what keeps page navigation and zoom from ever fighting
+ * over the same drag.
  */
 @Composable
 fun PdfContent(
-    vm: ReaderViewModel,
     content: ReaderContent.Pdf,
     prefs: ReadingPrefs,
+    mode: ReadingMode,
     pagerState: PagerState,
+    listState: LazyListState,
     zoom: MutableState<Float>,
+    pan: MutableState<Offset>,
     onTap: () -> Unit,
 ) {
-    val pan = remember { mutableStateOf(Offset.Zero) }
-
-    LaunchedEffect(pagerState.currentPage) {
-        vm.savePage(pagerState.currentPage, content.pageCount)
-        pan.value = Offset.Zero
-    }
-
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewportWpx = constraints.maxWidth
-        val viewportHpx = constraints.maxHeight
         val pageSize = remember(content.reader) { content.reader.firstPageSize }
         val aspect = pageSize.first.toFloat() / pageSize.second.toFloat()
         val targetWidth = if (prefs.pdfFitWidth) {
             (viewportWpx * 1.5f).toInt().coerceIn(600, 2000)
         } else {
-            (viewportHpx * aspect * 1.5f).toInt().coerceIn(600, 2000)
+            ((constraints.maxHeight * aspect) * 1.5f).toInt().coerceIn(600, 2000)
         }
 
-        // Keep pan valid for every zoom change (buttons, double-tap, pinch):
-        // zooming out re-clamps the offset and fully zoomed out snaps the page
-        // back into place so the pager takes over cleanly again.
-        LaunchedEffect(zoom.value) {
-            val z = zoom.value
-            if (z <= PDF_MIN_ZOOM + 0.02f) {
-                pan.value = Offset.Zero
-            } else {
-                val maxX = viewportWpx * (z - 1f) / 2f
-                val maxY = viewportHpx * (z - 1f) / 2f
-                pan.value = Offset(
-                    pan.value.x.coerceIn(-maxX, maxX),
-                    pan.value.y.coerceIn(-maxY, maxY),
+        if (mode == ReadingMode.HORIZONTAL) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                userScrollEnabled = zoom.value <= PDF_MIN_ZOOM + 0.02f,
+                pageSpacing = 12.dp,
+                key = { it },
+            ) { page ->
+                PdfPageView(
+                    reader = content.reader,
+                    page = page,
+                    targetWidth = targetWidth,
+                    dark = prefs.pdfDarkFilter,
+                    zoom = zoom,
+                    pan = pan,
+                    fillViewport = true,
+                    onTap = onTap,
                 )
             }
-        }
-
-        // Double-tap zooms to a comfortable reading level anchored on the tap
-        // point (what is under your finger stays under your finger); tapping
-        // while zoomed returns to fit-width.
-        val onDoubleTapZoom: (Offset) -> Unit = { centroid ->
-            val current = zoom.value
-            val target = if (current > 1.05f) PDF_MIN_ZOOM else PDF_DOUBLE_TAP_ZOOM
-            if (target <= PDF_MIN_ZOOM + 0.02f) {
-                zoom.value = PDF_MIN_ZOOM
-                pan.value = Offset.Zero
-            } else {
-                val ratio = target / current
-                val anchor = centroid - Offset(viewportWpx / 2f, viewportHpx / 2f)
-                val maxX = viewportWpx * (target - 1f) / 2f
-                val maxY = viewportHpx * (target - 1f) / 2f
-                pan.value = Offset(
-                    (anchor.x * (1f - ratio) + pan.value.x * ratio).coerceIn(-maxX, maxX),
-                    (anchor.y * (1f - ratio) + pan.value.y * ratio).coerceIn(-maxY, maxY),
-                )
-                zoom.value = target
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+            ) {
+                items(
+                    count = content.pageCount,
+                    key = { it },
+                    contentType = { "pdf_page" },
+                ) { page ->
+                    PdfPageView(
+                        reader = content.reader,
+                        page = page,
+                        targetWidth = targetWidth,
+                        dark = prefs.pdfDarkFilter,
+                        zoom = zoom,
+                        pan = pan,
+                        fillViewport = false,
+                        aspect = aspect,
+                        onTap = onTap,
+                    )
+                }
             }
-        }
-
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = zoom.value <= PDF_MIN_ZOOM + 0.02f,
-            pageSpacing = 12.dp,
-            key = { it },
-        ) { page ->
-            PdfPageView(
-                reader = content.reader,
-                page = page,
-                targetWidth = targetWidth,
-                dark = prefs.pdfDarkFilter,
-                zoom = zoom,
-                pan = pan,
-                onTap = onTap,
-                onDoubleTap = onDoubleTapZoom,
-            )
         }
     }
 }
@@ -156,8 +156,9 @@ private fun PdfPageView(
     dark: Boolean,
     zoom: MutableState<Float>,
     pan: MutableState<Offset>,
+    fillViewport: Boolean,
+    aspect: Float? = null,
     onTap: () -> Unit,
-    onDoubleTap: (Offset) -> Unit,
 ) {
     var bitmap by remember(page, targetWidth) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(page) { mutableStateOf(false) }
@@ -169,9 +170,18 @@ private fun PdfPageView(
         if (bitmap == null) failed = true
     }
 
-    Box(
+    // Horizontal mode: the page owns the viewport. Vertical mode: the page is
+    // one item in the column, sized by the document aspect.
+    val base = if (fillViewport) {
+        Modifier.fillMaxSize()
+    } else {
         Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .aspectRatio(aspect ?: 0.707f)
+    }
+
+    Box(
+        base
             .graphicsLayer {
                 scaleX = zoom.value
                 scaleY = zoom.value
@@ -179,44 +189,76 @@ private fun PdfPageView(
                 translationY = pan.value.y
             }
             .pointerInput(Unit) {
-                // Pinch zoom in AND out + pan, anchored on the pinch centroid.
-                // Zoom and pan are live MutableState so rapid gesture events
-                // never build on stale values.
-                detectTransformGestures(panZoomLock = false) { centroid, gesturePan, gestureZoom, _ ->
-                    val oldScale = zoom.value
-                    val newScale = (oldScale * gestureZoom).coerceIn(PDF_MIN_ZOOM, PDF_MAX_ZOOM)
+                // Pinch zoom in AND out + pan, anchored on the pinch centroid,
+                // but ONLY while transforming: a plain one-finger drag at zoom
+                // 1 is left unconsumed so the pager/column scrolls normally.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var transforming = zoom.value > PDF_MIN_ZOOM + 0.02f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed == 0) break
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        if (pressed > 1 || transforming) {
+                            transforming = true
+                            val oldScale = zoom.value
+                            val newScale = (oldScale * zoomChange).coerceIn(PDF_MIN_ZOOM, PDF_MAX_ZOOM)
 
-                    // Fully zoomed out: reset exactly, so scrolling and page
-                    // navigation resume without a stuck offset.
-                    if (newScale <= PDF_MIN_ZOOM + 0.02f) {
-                        zoom.value = PDF_MIN_ZOOM
-                        pan.value = Offset.Zero
-                        return@detectTransformGestures
+                            // Fully zoomed out: reset exactly, so scrolling and
+                            // page navigation resume without a stuck offset.
+                            if (newScale <= PDF_MIN_ZOOM + 0.02f) {
+                                zoom.value = PDF_MIN_ZOOM
+                                pan.value = Offset.Zero
+                            } else {
+                                // 1. Finger drag in screen space.
+                                var newPan = pan.value + panChange
+
+                                // 2. Re-anchor the zoom around the centroid so
+                                //    what is under the fingers stays put.
+                                val ratio = newScale / oldScale
+                                val centroid = event.calculateCentroid(useCurrent = false)
+                                val anchor = centroid - Offset(size.width / 2f, size.height / 2f)
+                                newPan = anchor * (1f - ratio) + newPan * ratio
+
+                                // 3. Keep the page covering its box while zoomed.
+                                val maxX = size.width * (newScale - 1f) / 2f
+                                val maxY = size.height * (newScale - 1f) / 2f
+                                pan.value = Offset(
+                                    newPan.x.coerceIn(-maxX, maxX),
+                                    newPan.y.coerceIn(-maxY, maxY),
+                                )
+                                zoom.value = newScale
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
                     }
-
-                    // 1. Finger drag in screen space.
-                    var newPan = pan.value + gesturePan
-
-                    // 2. Re-anchor the zoom around the pinch centroid so the
-                    //    content under the fingers stays under the fingers.
-                    val ratio = newScale / oldScale
-                    val anchor = centroid - Offset(size.width / 2f, size.height / 2f)
-                    newPan = anchor * (1f - ratio) + newPan * ratio
-
-                    // 3. Keep the page covering the viewport while zoomed.
-                    val maxX = size.width * (newScale - 1f) / 2f
-                    val maxY = size.height * (newScale - 1f) / 2f
-                    pan.value = Offset(
-                        newPan.x.coerceIn(-maxX, maxX),
-                        newPan.y.coerceIn(-maxY, maxY),
-                    )
-                    zoom.value = newScale
                 }
             }
             .pointerInput(Unit) {
+                // Double-tap zooms to a comfortable reading level anchored on
+                // the tap point; tapping while zoomed returns to fit-width.
                 detectTapGestures(
                     onTap = { onTap() },
-                    onDoubleTap = { onDoubleTap(it) },
+                    onDoubleTap = { centroid ->
+                        val current = zoom.value
+                        val target = if (current > 1.05f) PDF_MIN_ZOOM else PDF_DOUBLE_TAP_ZOOM
+                        if (target <= PDF_MIN_ZOOM + 0.02f) {
+                            zoom.value = PDF_MIN_ZOOM
+                            pan.value = Offset.Zero
+                        } else {
+                            val ratio = target / current
+                            val anchor = centroid - Offset(size.width / 2f, size.height / 2f)
+                            val maxX = size.width * (target - 1f) / 2f
+                            val maxY = size.height * (target - 1f) / 2f
+                            pan.value = Offset(
+                                (anchor.x * (1f - ratio) + pan.value.x * ratio).coerceIn(-maxX, maxX),
+                                (anchor.y * (1f - ratio) + pan.value.y * ratio).coerceIn(-maxY, maxY),
+                            )
+                            zoom.value = target
+                        }
+                    },
                 )
             },
     ) {

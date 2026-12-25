@@ -41,7 +41,7 @@ device.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.1.0** (released 2026-12-25) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.2.0** (released 2026-12-25) · Requires Android 7.0 (API 24) or newer.
 
 > Releases are signed with the READR release key. Devices still running the
 > original **1.0.0** build need a one-time uninstall before installing 1.0.1+;
@@ -56,6 +56,13 @@ Current version: **1.1.0** (released 2026-12-25) · Requires Android 7.0 (API 24
 - **Reading Room** — a distraction-free reader: chrome hides while you read,
   the app resumes exactly where you stopped, and page & chapter navigation is
   always one tap away.
+- **Vertical & horizontal page navigation** — choose how pages move: pages
+  stacked with smooth touch scrolling, or one page at a time with swipe
+  left/right turns. A small **[ Vertical | Horizontal ]** selector in the top
+  bar switches while you read and keeps your position; the choice is
+  remembered and applied to every document you open afterwards. Pinch zoom
+  and text selection work in both modes, and zooming never turns a page by
+  accident.
 - **Paper Studio** — eight reading surfaces (Warm Cream, Classic White,
   Vintage, Recycled, Parchment, Sepia, Soft Gray, Dark Reading Mode) with a
   live preview and three grain intensities, in the reader's settings sheet.
@@ -176,6 +183,15 @@ selection, more paper themes, per-document reading statistics.
 
 ## Release history
 
+- **1.2.0** (2026-12-25) — reading experience: two page navigation modes.
+  **Vertical mode** stacks pages for smooth touch scrolling; **horizontal
+  mode** shows one page at a time with swipe-to-turn. A minimalist
+  [ Vertical | Horizontal ] selector lives in the top bar, switching keeps
+  the current position, and the preference is saved in DataStore across
+  documents and restarts. PDF pages render lazily in vertical mode (a large
+  PDF never loads fully into memory), text formats paginate into real pages
+  in horizontal mode, and pinch-zoom never fights page navigation.
+  ([notes](docs/RELEASE_NOTES.md))
 - **1.1.0** (2026-12-25) — stability: second-document freezes and crashes
   fixed (background parsing, display-safe PDF close, correct resource
   ownership); documents open **in place** through the Storage Access

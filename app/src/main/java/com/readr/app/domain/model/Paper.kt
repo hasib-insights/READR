@@ -102,8 +102,21 @@ data class ReadingPrefs(
     val customTextColor: Long? = null,
     val pdfDarkFilter: Boolean = false,
     val pdfFitWidth: Boolean = true,
+    /** Page navigation mode, remembered across documents (DataStore). */
+    val readingMode: ReadingMode = ReadingMode.VERTICAL,
 )
 
 data class AppPrefs(
     val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
 )
+
+/**
+ * Page navigation mode: continuous vertical scroll (pages stacked, finger
+ * drag moves the column) or horizontal page-by-page (one page on screen,
+ * swipe left/right to turn). Remembered in DataStore, so the mode applies to
+ * every document the user opens afterwards.
+ */
+enum class ReadingMode(val label: String) {
+    VERTICAL("Vertical"),
+    HORIZONTAL("Horizontal"),
+}

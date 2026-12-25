@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -74,12 +76,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.readr.app.di.AppContainer
 import com.readr.app.domain.model.ReadrDocument
+import com.readr.app.domain.model.ReadingMode
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.TextDocument
 import com.readr.app.domain.model.plainText
 import com.readr.app.ui.components.ConfirmDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -140,12 +144,26 @@ private fun ReaderReady(
     val chromeText = if (isPdf) Color(0xFFD8CFBC) else paperText
 
     // ---- shared navigation state ----
+    val mode = prefs.readingMode
     val pagerState = rememberPagerState(
         initialPage = (content as? ReaderContent.Pdf)?.initialPage ?: 0,
         pageCount = { (content as? ReaderContent.Pdf)?.pageCount ?: 0 },
     )
+    // The vertical PDF column has its own list state; it starts at the saved
+    // page so opening a document in vertical mode resumes where it left off.
+    val pdfListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (content as? ReaderContent.Pdf)?.initialPage ?: 0,
+    )
     val listState = rememberLazyListState()
     val zoom = remember { mutableFloatStateOf(1f) }
+    val pan = remember { mutableStateOf(Offset.Zero) }
+    // Measured pages for text documents in horizontal mode (built lazily by
+    // TextContent, shared here for the slider, chapter jumps and syncing).
+    val textPages = remember { mutableStateOf<TextPages?>(null) }
+    val textPagerState = rememberPagerState(
+        initialPage = 0,
+        pageCount = { textPages.value?.pageCount ?: 0 },
+    )
 
     val textDocument = (content as? ReaderContent.Text)?.document
     val cumStarts = remember(textDocument) {
@@ -160,9 +178,16 @@ private fun ReaderReady(
         }
     }
     val firstVisible = listState.firstVisibleItemIndex
-    val textPos = locateBlock(cumStarts ?: IntArray(0), firstVisible)
+    // Mode-aware reading position: the list's first visible block in vertical
+    // mode, the first block of the current pager page in horizontal mode.
+    val textBlockIndex = if (mode == ReadingMode.VERTICAL) {
+        firstVisible
+    } else {
+        textPages.value?.firstBlockOf(textPagerState.currentPage) ?: 0
+    }
+    val textPos = locateBlock(cumStarts ?: IntArray(0), textBlockIndex)
     val chapterTitle = textDocument?.chapters?.getOrNull(textPos.first)?.title
-    val textProgress = textDocument?.let { (firstVisible + 1f) / it.totalBlocks } ?: 0f
+    val textProgress = textDocument?.let { (textBlockIndex + 1f) / it.totalBlocks } ?: 0f
 
     // ---- brightness control ----
     val activity = LocalContext.current.findActivity()
@@ -193,8 +218,57 @@ private fun ReaderReady(
         }
     }
 
-    // Keep zoom sane across page turns.
-    LaunchedEffect(pagerState.currentPage) { zoom.floatValue = 1f }
+    // ---- current PDF page across both modes ----
+    // Horizontal: the pager's page. Vertical: the column item occupying most
+    // of the viewport, derived from the list layout.
+    val pdfCurrentPage by remember(content, mode) {
+        derivedStateOf {
+            when (mode) {
+                ReadingMode.HORIZONTAL -> pagerState.currentPage
+                ReadingMode.VERTICAL -> {
+                    val info = pdfListState.layoutInfo
+                    info.visibleItemsInfo
+                        .maxByOrNull { it.size - abs(it.offset) }?.index
+                        ?: pdfListState.firstVisibleItemIndex
+                }
+            }.coerceIn(0, ((content as? ReaderContent.Pdf)?.pageCount ?: 1) - 1)
+        }
+    }
+    // Page turned (either mode): drop the zoom, persist the position.
+    LaunchedEffect(pdfCurrentPage) {
+        zoom.floatValue = 1f
+        pan.value = Offset.Zero
+        if (content is ReaderContent.Pdf) vm.savePage(pdfCurrentPage, content.pageCount)
+    }
+
+    // Switching modes carries the reading position across: page ↔ page for
+    // PDF, block ↔ page for text formats.
+    var lastMode by rememberSaveable { mutableStateOf<ReadingMode?>(null) }
+    LaunchedEffect(mode) {
+        val previous = lastMode
+        lastMode = mode
+        if (previous == null || previous == mode) return@LaunchedEffect
+        // Fresh gesture state in the new mode: never carry a zoom across.
+        zoom.floatValue = 1f
+        pan.value = Offset.Zero
+        when (content) {
+            is ReaderContent.Pdf -> when (mode) {
+                ReadingMode.VERTICAL -> pdfListState.scrollToItem(pagerState.currentPage)
+                ReadingMode.HORIZONTAL -> pagerState.scrollToPage(pdfListState.firstVisibleItemIndex)
+            }
+            is ReaderContent.Text -> {
+                val pages = textPages.value ?: return@LaunchedEffect
+                when (mode) {
+                    ReadingMode.VERTICAL -> listState.scrollToItem(
+                        pages.firstBlockOf(textPagerState.currentPage)
+                    )
+                    ReadingMode.HORIZONTAL -> textPagerState.scrollToPage(
+                        pages.pageOf(listState.firstVisibleItemIndex)
+                    )
+                }
+            }
+        }
+    }
 
     Box(
         Modifier
@@ -203,11 +277,13 @@ private fun ReaderReady(
     ) {
         when (content) {
             is ReaderContent.Pdf -> PdfContent(
-                vm = vm,
                 content = content,
                 prefs = prefs,
+                mode = mode,
                 pagerState = pagerState,
+                listState = pdfListState,
                 zoom = zoom,
+                pan = pan,
                 onTap = { chromeVisible = !chromeVisible },
             )
 
@@ -215,7 +291,10 @@ private fun ReaderReady(
                 vm = vm,
                 content = content,
                 prefs = prefs,
+                mode = mode,
                 listState = listState,
+                pagerState = textPagerState,
+                pagesState = textPages,
                 textColor = paperText,
                 onToggleChrome = { chromeVisible = !chromeVisible },
                 onTranslate = { translateText = it },
@@ -282,14 +361,20 @@ private fun ReaderReady(
                         }
                     }
                     val bookmarked = when (content) {
-                        is ReaderContent.Pdf -> bookmarks.any { it.page == pagerState.currentPage }
+                        is ReaderContent.Pdf -> bookmarks.any { it.page == pdfCurrentPage }
                         is ReaderContent.Text -> bookmarks.any {
                             it.chapterIndex == textPos.first && it.paragraphIndex == textPos.second
                         }
                     }
+                    ReadingModeBar(
+                        mode = mode,
+                        onSelect = { vm.setReadingMode(it) },
+                        tint = chromeText,
+                        modifier = Modifier.padding(end = 2.dp),
+                    )
                     IconButton(onClick = {
                         when (content) {
-                            is ReaderContent.Pdf -> vm.togglePageBookmark(pagerState.currentPage)
+                            is ReaderContent.Pdf -> vm.togglePageBookmark(pdfCurrentPage)
                             is ReaderContent.Text -> {
                                 val preview = runCatching {
                                     textDocument?.chapters?.getOrNull(textPos.first)
@@ -326,9 +411,17 @@ private fun ReaderReady(
                         is ReaderContent.Pdf -> {
                             if (content.pageCount > 1) {
                                 Slider(
-                                    value = (pagerState.currentPage + 1f),
+                                    value = (pdfCurrentPage + 1f),
                                     onValueChange = { value ->
-                                        scope.launch { pagerState.scrollToPage(value.toInt() - 1) }
+                                        scope.launch {
+                                            val target = (value.toInt() - 1)
+                                                .coerceIn(0, content.pageCount - 1)
+                                            if (mode == ReadingMode.HORIZONTAL) {
+                                                pagerState.scrollToPage(target)
+                                            } else {
+                                                pdfListState.scrollToItem(target)
+                                            }
+                                        }
                                     },
                                     valueRange = 1f..content.pageCount.toFloat(),
                                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -340,7 +433,7 @@ private fun ReaderReady(
                             ) {
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     Text(
-                                        "Page ${pagerState.currentPage + 1} of ${content.pageCount}",
+                                        "Page ${pdfCurrentPage + 1} of ${content.pageCount}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = chromeText,
                                     )
@@ -353,19 +446,37 @@ private fun ReaderReady(
 
                         is ReaderContent.Text -> {
                             val document2 = content.document
-                            if (document2.totalBlocks > 1) {
-                                Slider(
-                                    value = firstVisible.toFloat(),
-                                    onValueChange = { value ->
-                                        scope.launch {
-                                            listState.scrollToItem(
-                                                value.toInt().coerceIn(0, document2.totalBlocks - 1)
-                                            )
-                                        }
-                                    },
-                                    valueRange = 0f..(document2.totalBlocks - 1).coerceAtLeast(1).toFloat(),
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                )
+                            if (mode == ReadingMode.VERTICAL) {
+                                if (document2.totalBlocks > 1) {
+                                    Slider(
+                                        value = firstVisible.toFloat(),
+                                        onValueChange = { value ->
+                                            scope.launch {
+                                                listState.scrollToItem(
+                                                    value.toInt().coerceIn(0, document2.totalBlocks - 1)
+                                                )
+                                            }
+                                        },
+                                        valueRange = 0f..(document2.totalBlocks - 1).coerceAtLeast(1).toFloat(),
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                }
+                            } else {
+                                val pageCount = textPages.value?.pageCount ?: 0
+                                if (pageCount > 1) {
+                                    Slider(
+                                        value = (textPagerState.currentPage + 1f),
+                                        onValueChange = { value ->
+                                            scope.launch {
+                                                textPagerState.scrollToPage(
+                                                    (value.toInt() - 1).coerceIn(0, pageCount - 1)
+                                                )
+                                            }
+                                        },
+                                        valueRange = 1f..pageCount.toFloat(),
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                    )
+                                }
                             }
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -373,7 +484,18 @@ private fun ReaderReady(
                             ) {
                                 IconButton(onClick = {
                                     val target = (textPos.first - 1).coerceAtLeast(0)
-                                    cumStarts?.let { scope.launch { listState.scrollToItem(it[target]) } }
+                                    cumStarts?.let { starts ->
+                                        scope.launch {
+                                            val block = starts[target]
+                                            if (mode == ReadingMode.VERTICAL) {
+                                                listState.scrollToItem(block)
+                                            } else {
+                                                textPagerState.scrollToPage(
+                                                    textPages.value?.pageOf(block) ?: 0
+                                                )
+                                            }
+                                        }
+                                    }
                                 }) {
                                     Icon(Icons.Filled.KeyboardArrowLeft, "Previous chapter", tint = chromeText)
                                 }
@@ -401,7 +523,18 @@ private fun ReaderReady(
                                 IconButton(onClick = {
                                     val target = (textPos.first + 1)
                                         .coerceAtMost((cumStarts?.size ?: 1) - 1)
-                                    cumStarts?.let { scope.launch { listState.scrollToItem(it[target]) } }
+                                    cumStarts?.let { starts ->
+                                        scope.launch {
+                                            val block = starts[target]
+                                            if (mode == ReadingMode.VERTICAL) {
+                                                listState.scrollToItem(block)
+                                            } else {
+                                                textPagerState.scrollToPage(
+                                                    textPages.value?.pageOf(block) ?: 0
+                                                )
+                                            }
+                                        }
+                                    }
                                 }) {
                                     Icon(Icons.Filled.KeyboardArrowRight, "Next chapter", tint = chromeText)
                                 }
@@ -442,7 +575,12 @@ private fun ReaderReady(
             currentChapter = textPos.first,
             onSelect = { index ->
                 scope.launch {
-                    listState.scrollToItem(cumStarts[index])
+                    val block = cumStarts[index]
+                    if (mode == ReadingMode.VERTICAL) {
+                        listState.scrollToItem(block)
+                    } else {
+                        textPagerState.scrollToPage(textPages.value?.pageOf(block) ?: 0)
+                    }
                     showChapters = false
                 }
             },

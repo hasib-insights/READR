@@ -30,3 +30,4 @@ kotlin-js-store/
 
 # Kotlin build state
 .kotlin/
+core

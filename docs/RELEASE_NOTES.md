@@ -1,3 +1,48 @@
+# READR 1.2.0 — vertical & horizontal page navigation
+
+READR keeps its minimalist, gesture-based reading; this release adds a choice
+of how pages move, without touching the stable file-loading system.
+
+## Two reading modes, one selector
+
+A small **[ Vertical | Horizontal ]** selector sits in the top bar of the
+reading screen. It is visible whenever the chrome is visible, it clearly
+marks the current mode, and it works while you read — no menu diving, no
+large buttons.
+
+- **Vertical mode** stacks pages one below another. A finger drag scrolls
+  the column smoothly, pages render on demand as they approach the viewport,
+  and the current page is derived from what occupies most of the screen. For
+  PDF, pages render lazily into the column: a large document never loads
+  fully into memory, the same guarantee the pager always had.
+- **Horizontal mode** shows one page at a time. Swipe left for the next
+  page, right for the previous one, with the pager's smooth transition and
+  page spacing. For EPUB, DOCX and TXT — reflowable text, where a "page"
+  must be measured rather than rendered — the reader paginates the block
+  stream into viewport-sized pages using the same text metrics the reader
+  renders with, chunked so even large books paginate without blocking the
+  UI. The page slider, chapter jumps and progress percent all follow the
+  measured pages.
+
+## Gestures stay conflict-free
+
+The pinch-zoom handler only claims the pointer stream while a pinch is
+actually happening or the page is already zoomed: a plain one-finger drag at
+zoom 1 stays unconsumed, so it scrolls the column or turns the page. While
+zoomed, drags pan the page and page navigation is disabled — zooming can
+never turn a page by accident. Double-tap zooms to a comfortable reading
+level anchored under the finger; double-tap again to return to fit-width.
+
+## Position survives everything it should
+
+- Switching modes carries the reading position across: page ↔ page for PDF,
+  block ↔ page for text formats.
+- The selected mode is stored in DataStore and applied to every document
+  opened afterwards — and it survives an app restart.
+- Saved positions resume in the mode the document opens with, and changing
+  font size or margins in horizontal mode re-paginates while keeping the
+  same text under your eyes.
+
 # READR 1.1.0 — stability fixes, open-in-place, minimalist redesign
 
 Fix the bugs first, then simplify. This release does exactly that.

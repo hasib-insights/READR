@@ -8,6 +8,7 @@ import com.readr.app.data.prefs.PreferencesRepository
 import com.readr.app.di.AppContainer
 import com.readr.app.domain.model.DocumentFormat
 import com.readr.app.domain.model.ReadrDocument
+import com.readr.app.domain.model.ReadingMode
 import com.readr.app.domain.model.ReadingPosition
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.TextDocument
@@ -260,6 +261,11 @@ class ReaderViewModel(
         viewModelScope.launch {
             repo.toggleTextBookmark(documentId, chapterIndex, paragraphIndex, preview)
         }
+    }
+
+    /** Persists the page navigation mode; every document opens in it. */
+    fun setReadingMode(mode: ReadingMode) {
+        viewModelScope.launch { prefsRepo.setReadingMode(mode) }
     }
 
     fun removeDocument(onDone: () -> Unit) {

@@ -12,6 +12,7 @@ import com.readr.app.domain.model.AppPrefs
 import com.readr.app.domain.model.AppThemeMode
 import com.readr.app.domain.model.PaperTheme
 import com.readr.app.domain.model.ReaderFont
+import com.readr.app.domain.model.ReadingMode
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.TextureIntensity
 import com.readr.app.util.Translate
@@ -49,6 +50,7 @@ class PreferencesRepository(private val context: Context) {
         val appThemeMode = stringPreferencesKey("app_theme_mode")
         val translateSource = stringPreferencesKey("translate_source")
         val translateTarget = stringPreferencesKey("translate_target")
+        val readingMode = stringPreferencesKey("reading_mode")
     }
 
     private inline fun <reified E : Enum<E>> Preferences.getEnum(
@@ -72,6 +74,7 @@ class PreferencesRepository(private val context: Context) {
             customTextColor = p[Keys.customText]?.takeIf { it != -1L },
             pdfDarkFilter = p[Keys.pdfDarkFilter] ?: false,
             pdfFitWidth = p[Keys.pdfFitWidth] ?: true,
+            readingMode = p.getEnum(Keys.readingMode, ReadingMode.VERTICAL),
         )
     }
 
@@ -115,6 +118,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setCustomTextColor(value: Long?) = edit { it[Keys.customText] = value ?: -1L }
     suspend fun setPdfDarkFilter(value: Boolean) = edit { it[Keys.pdfDarkFilter] = value }
     suspend fun setPdfFitWidth(value: Boolean) = edit { it[Keys.pdfFitWidth] = value }
+    suspend fun setReadingMode(value: ReadingMode) = edit { it[Keys.readingMode] = value.name }
     suspend fun setAppThemeMode(value: AppThemeMode) = edit { it[Keys.appThemeMode] = value.name }
     suspend fun setTranslateSource(value: String) = edit { it[Keys.translateSource] = value }
     suspend fun setTranslateTarget(value: String) = edit { it[Keys.translateTarget] = value }

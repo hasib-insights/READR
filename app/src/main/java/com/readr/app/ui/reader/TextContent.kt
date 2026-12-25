@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,7 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
@@ -38,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,23 +58,28 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.readr.app.domain.model.ReaderFont
+import com.readr.app.domain.model.ReadingMode
 import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.StyledSpan
 import com.readr.app.domain.model.TextBlock
+import com.readr.app.domain.model.TextDocument
 import com.readr.app.domain.model.plainText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -120,7 +131,10 @@ fun TextContent(
     vm: ReaderViewModel,
     content: ReaderContent.Text,
     prefs: ReadingPrefs,
+    mode: ReadingMode,
     listState: LazyListState,
+    pagerState: PagerState,
+    pagesState: MutableState<TextPages?>,
     textColor: Color,
     onToggleChrome: () -> Unit,
     onTranslate: (String) -> Unit,
@@ -145,26 +159,82 @@ fun TextContent(
     // scrolling. The selection bar offers Copy, Translate and Highlight.
     var selectedBlock by remember { mutableStateOf<Int?>(null) }
 
-    // Resume the saved position once.
+    // Resume the saved position once, on first open only (vertical restores
+    // the list, horizontal restores the pager when pages finish building).
+    var resumed by remember(document) { mutableStateOf(false) }
     LaunchedEffect(content) {
-        val target = cumStarts[content.initialChapter] + content.initialParagraph
-        if (target > 0 && target < document.totalBlocks) {
-            listState.scrollToItem(target)
+        if (resumed) return@LaunchedEffect
+        resumed = true
+        if (mode == ReadingMode.VERTICAL) {
+            val target = cumStarts[content.initialChapter] + content.initialParagraph
+            if (target > 0 && target < document.totalBlocks) {
+                listState.scrollToItem(target)
+            }
         }
     }
 
-    // Persist the reading position as the user scrolls.
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collectLatest { index ->
-                delay(500)
-                val (chapter, block) = locateBlock(cumStarts, index)
-                vm.saveTextPosition(chapter, block)
-            }
-    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        // Layout identity: pages rebuild when anything that changes text
+        // metrics moves (font, size, spacing, margins, viewport).
+        val layoutKey = "${prefs.font}|${prefs.fontSizeSp}|${prefs.lineSpacing}|" +
+            "${prefs.marginDp}|${constraints.maxWidth}x${constraints.maxHeight}"
 
-    Box(Modifier.fillMaxSize()) {
+        // ---- horizontal-mode page building ----
+        // Measured with the same typography the reader renders, in chunks, so
+        // even large books paginate without blocking the UI. A rebuild keeps
+        // the reading position; the first build restores the saved one.
+        LaunchedEffect(document, layoutKey, mode) {
+            if (mode == ReadingMode.VERTICAL) return@LaunchedEffect
+            val topPx = with(density) { 72.dp.toPx() }
+            val bottomPx = with(density) { 140.dp.toPx() }
+            val horizontalPx = with(density) { (prefs.marginDp * 2).dp.toPx() }
+            val previous = pagesState.value
+            val result = buildTextPages(
+                document = document,
+                measurer = measurer,
+                usableWidthPx = (constraints.maxWidth - horizontalPx).toInt().coerceAtLeast(1),
+                pageHeightPx = (constraints.maxHeight - topPx - bottomPx).toInt().coerceAtLeast(1),
+                density = density,
+                font = font,
+                fontSizeSp = prefs.fontSizeSp,
+                lineHeightSp = lineHeight,
+            )
+            val wasShowing = previous != null
+            pagesState.value = result
+            if (wasShowing) {
+                val block = previous.firstBlockOf(pagerState.currentPage)
+                pagerState.scrollToPage(result.pageOf(block))
+            } else {
+                // First build: carry over the vertical position if there is
+                // one (mid-read mode switch), else restore the saved position.
+                val fromList = listState.firstVisibleItemIndex
+                val target = if (fromList > 0) {
+                    fromList
+                } else {
+                    cumStarts[content.initialChapter] + content.initialParagraph
+                }
+                if (target > 0 && target < document.totalBlocks) {
+                    pagerState.scrollToPage(result.pageOf(target))
+                }
+            }
+        }
+
+        // Persist the reading position while scrolling (vertical only — an
+        // unattached list state would save block 0 over the real position).
+        LaunchedEffect(listState, mode) {
+            if (mode != ReadingMode.VERTICAL) return@LaunchedEffect
+            snapshotFlow { listState.firstVisibleItemIndex }
+                .distinctUntilChanged()
+                .collectLatest { index ->
+                    delay(500)
+                    val (chapter, block) = locateBlock(cumStarts, index)
+                    vm.saveTextPosition(chapter, block)
+                }
+        }
+
+        if (mode == ReadingMode.VERTICAL) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -190,6 +260,53 @@ fun TextContent(
                     imageLoader = { src -> vm.loadImageBytes(src) },
                     modifier = Modifier.padding(bottom = if (block is TextBlock.Paragraph) 10.dp else 12.dp),
                 )
+            }
+        }
+        } else {
+            // Horizontal mode: page-by-page pager over the measured pages.
+            val pages = pagesState.value
+            if (pages == null) {
+                Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    pageSpacing = 12.dp,
+                    key = { it },
+                ) { pageIndex ->
+                    TextPageView(
+                        document = document,
+                        blockIndices = pages.pages[pageIndex],
+                        cumStarts = cumStarts,
+                        font = font,
+                        fontSize = prefs.fontSizeSp,
+                        lineHeight = lineHeight,
+                        margin = margin,
+                        textColor = textColor,
+                        selectedBlock = selectedBlock,
+                        onLongPress = { index ->
+                            selectedBlock = if (selectedBlock == index) null else index
+                        },
+                        imageLoader = { src -> vm.loadImageBytes(src) },
+                        onTap = onToggleChrome,
+                    )
+                }
+            }
+
+            // Persist the reading position as pages turn (horizontal mode).
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.currentPage }
+                    .distinctUntilChanged()
+                    .collectLatest { page ->
+                        delay(500)
+                        val ps = pagesState.value ?: return@collectLatest
+                        val block = ps.firstBlockOf(page)
+                        val (chapter, blockIndex) = locateBlock(cumStarts, block)
+                        vm.saveTextPosition(chapter, blockIndex)
+                    }
             }
         }
 
@@ -365,6 +482,48 @@ private fun EpubImage(
         )
         else -> Box(modifier.height(120.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+/** One measured page of text in horizontal mode; scrolls internally if the
+ *  pagination estimate ran slightly short of the real content height. */
+@Composable
+private fun TextPageView(
+    document: TextDocument,
+    blockIndices: List<Int>,
+    cumStarts: IntArray,
+    font: FontFamily,
+    fontSize: Int,
+    lineHeight: TextUnit,
+    margin: Dp,
+    textColor: Color,
+    selectedBlock: Int?,
+    onLongPress: (Int) -> Unit,
+    imageLoader: (String) -> ByteArray?,
+    onTap: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+            .padding(start = margin, end = margin, top = 72.dp, bottom = 140.dp),
+    ) {
+        blockIndices.forEach { index ->
+            val (chapter, blockIndex) = locateBlock(cumStarts, index)
+            val block = document.chapters[chapter].blockAt(blockIndex)
+            BlockItem(
+                block = block,
+                font = font,
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                textColor = textColor,
+                isSelected = index == selectedBlock,
+                onLongPress = { onLongPress(index) },
+                imageLoader = imageLoader,
+                modifier = Modifier.padding(bottom = if (block is TextBlock.Paragraph) 10.dp else 12.dp),
+            )
         }
     }
 }
