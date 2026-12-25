@@ -3,10 +3,18 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-        READR is offline-first.
-        Intentionally NO INTERNET permission: the app never uploads, syncs,
-        or sends the user's documents or reading data anywhere.
+        READR is offline-first: the app never uploads, syncs, or sends the
+        user's documents or reading data anywhere. INTERNET is the single
+        exception, added in 1.3.0: the in-app updater (domain/update/) checks
+        GitHub Releases at launch and downloads the update APK when the user
+        taps "Update now". No other code touches the network.
     -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Lets the user install READR updates delivered through the in-app
+         updater. Android shows its own confirmation screens; the user stays
+         in control (Settings → Apps → READR → Install unknown apps). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Optional system-wide brightness control (granted through Settings only when enabled). -->
     <uses-permission
@@ -31,6 +39,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Serves the downloaded update APK to the system package installer
+             as a content:// URI (scoped storage: no file:// to installers). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>

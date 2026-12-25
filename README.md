@@ -28,9 +28,11 @@ document formats and prints them on a choice of realistic paper surfaces —
 starting with **Warm Cream Paper** and a subtle grain texture — so reading on
 a phone feels like reading a printed book rather than staring at a screen.
 
-Everything works offline. There is no login, no advertising, no analytics and
-no internet permission: your documents and reading data never leave your
-device.
+Everything works offline. There is no login, no advertising and no
+analytics: your documents and reading data never leave your device. Since
+1.3.0 the app carries one narrow network permission used **only** to check
+GitHub Releases for updates (see [In-app updates](#in-app-updates)) —
+nothing about your documents or reading is ever uploaded.
 
 ## Download READR
 
@@ -41,11 +43,14 @@ device.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.2.0** (released 2026-12-25) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.3.0** (released 2026-12-25) · Requires Android 7.0 (API 24) or newer.
 
-> Releases are signed with the READR release key. Devices still running the
-> original **1.0.0** build need a one-time uninstall before installing 1.0.1+;
-> 1.0.1 and later update normally over each other.
+> **The app updates itself.** From 1.3.0 on, READR checks GitHub Releases at
+> launch and offers one-tap updates in a Material 3 dialog — see
+> [In-app updates](#in-app-updates). Releases are signed with the READR
+> release key. Devices still running the original **1.0.0** build need a
+> one-time uninstall before installing 1.0.1+; 1.0.1 and later update
+> normally over each other.
 
 ## Main features
 
@@ -63,6 +68,13 @@ Current version: **1.2.0** (released 2026-12-25) · Requires Android 7.0 (API 24
   remembered and applied to every document you open afterwards. Pinch zoom
   and text selection work in both modes, and zooming never turns a page by
   accident.
+- **In-app updates** — READR checks the latest GitHub Release at launch and,
+  when a newer version exists, offers it in a sage-green Material 3 dialog
+  with the current version, the new version, the release notes and a
+  one-tap **Update now** flow: APK download with live progress, integrity
+  verification, then the system installer. **Later** silences the prompt for
+  the session; a failed download offers **Try again**. Your bookshelf,
+  reading positions, bookmarks and settings survive every update untouched.
 - **Paper Studio** — eight reading surfaces (Warm Cream, Classic White,
   Vintage, Recycled, Parchment, Sepia, Soft Gray, Dark Reading Mode) with a
   live preview and three grain intensities, in the reader's settings sheet.
@@ -120,9 +132,63 @@ reading; since 1.1.0 there is no separate Paper Studio screen.
   own styling control
 - Coil for cover images, kotlinx.serialization for saved positions
 
-Project layout: `domain/model`, `data/db`, `data/prefs`, `data/repo`,
-`engine/pdf`, `engine/epub`, `engine/docx`, `engine/txt`, `importer`,
-`ui/*` (home, reader, details, settings, components, theme), `di`, `util`.
+Project layout: `domain/model`, `domain/update` (in-app updater),
+`data/db`, `data/prefs`, `data/repo`, `engine/pdf`, `engine/epub`,
+`engine/docx`, `engine/txt`, `importer`, `ui/*` (home, reader, details,
+settings, update, components, theme), `di`, `util`.
+
+## In-app updates
+
+READR keeps itself current through GitHub Releases — no Play Store, no third
+party:
+
+- **At launch** (once per app session, ~2 KB request, silent on any network
+  error) READR asks `api.github.com` for the **latest release** of this
+  repository.
+- The release tag is compared against the installed `versionName` (numeric
+  comparison, so `v1.10.0` correctly beats `v1.9.9`). No prompt if you are
+  current, the release is a draft/pre-release, or no APK asset is attached.
+- When a newer version exists, a Material 3 dialog shows **Installed →
+  Latest**, the release notes, **Update now** and **Later**.
+- **Update now** streams the APK attached to the release (the asset URL
+  comes from the API — nothing is hardcoded), with a live progress bar and
+  byte counters. The download is verified for completeness and APK validity
+  before the system package installer is launched; you confirm the install
+  on Android's own screens ("Install unknown apps" is requested only on the
+  first update).
+- **Later** suppresses every prompt for the rest of the session — no nagging,
+  no repeated dialogs. Downloads are cancelled cleanly or reused if you
+  backed out of a finished install.
+
+Everything is local besides the update check itself: bookshelf, reading
+positions, bookmarks and preferences are ordinary app data and are preserved
+by every update (same applicationId, same signing key).
+
+## Publishing a release (for maintainers)
+
+Existing READR installs pick up new versions automatically when a GitHub
+Release is published correctly. The required recipe:
+
+1. Bump `versionCode` (**+1, always**) and `versionName` in
+   `app/build.gradle.kts`. The updater compares `versionName`; Android uses
+   `versionCode` to allow the install — if it does not increase, devices
+   refuse the update.
+2. Build the signed release APK with the release keystore (the keystore is
+   never committed; it is read from `READR_KEYSTORE_*` environment variables
+   or Gradle properties).
+3. Commit, push to `main`, then create the release: tag **`vX.Y.Z`** on the
+   pushed commit, a title, and release notes in the body (markdown — the
+   in-app dialog renders them as plain text).
+4. Attach the APK as an asset named **`READR.apk`** (that name is preferred
+   by the updater's asset picker; `.sha256` alongside it is a nice extra).
+5. Publish. Installed 1.3.0+ apps show the update dialog on their next
+   launch; `releases/latest/download/READR.apk` always points at the newest
+   one for manual downloads.
+
+Checklist for a correct release: [x] tag `vX.Y.Z` matches `versionName`
+[x] versionCode increased [x] signed with the READR release key (same
+certificate as every prior release) [x] asset named `READR.apk` attached
+[x] release marked neither draft nor pre-release.
 
 ## Privacy
 
@@ -130,7 +196,11 @@ READR is offline-first by design:
 
 - No mandatory login, no accounts.
 - No advertisements, no analytics or tracking SDKs.
-- No internet permission — the app physically cannot upload anything.
+- Your documents and reading data are never uploaded — the updater's only
+  requests are a metadata lookup on `api.github.com` and, when you accept an
+  update, the APK download itself.
+- The INTERNET permission (1.3.0+) exists solely for the in-app updater; the
+  app still has no sync, no telemetry and no third-party network code.
 - Documents are read **in place** through the Storage Access Framework —
   nothing is copied out of your storage; metadata and preferences stay
   local.
@@ -183,6 +253,14 @@ selection, more paper themes, per-document reading statistics.
 
 ## Release history
 
+- **1.3.0** (2026-12-25) — in-app update system. READR checks the latest
+  GitHub Release at launch (one lightweight, silent request) and offers
+  newer versions in a Material 3 dialog with release notes, live download
+  progress, APK integrity verification and the system installer; **Later**
+  suppresses prompts for the session, and bookshelf/progress/settings
+  survive every update. Requires the INTERNET permission for the update
+  check only.
+  ([notes](docs/RELEASE_NOTES.md))
 - **1.2.0** (2026-12-25) — reading experience: two page navigation modes.
   **Vertical mode** stacks pages for smooth touch scrolling; **horizontal
   mode** shows one page at a time with swipe-to-turn. A minimalist

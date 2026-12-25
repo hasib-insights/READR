@@ -5,14 +5,24 @@ does not do with your data.
 
 ## What READR does NOT do
 
-- **No internet access.** The app does not request the `INTERNET` permission.
-  It is technically impossible for READR itself to upload anything or talk to
-  any server.
 - **No accounts or login.**
 - **No advertising, no analytics, no tracking SDKs.**
-- **No automatic cloud backups of your documents.** Standard Android device
-  backups may include app-private files; you can disable that in your device
-  settings.
+- **No cloud sync of your documents.** Standard Android device backups may
+  include app-private files; you can disable that in your device settings.
+
+## The one network exception: updates (1.3.0+)
+
+Since 1.3.0 READR requests the `INTERNET` permission for exactly one
+purpose: the in-app updater.
+
+- At launch it sends **one small request** to `api.github.com` asking for
+  the latest release of the READR repository. No document data, no
+  identifiers beyond ordinary HTTP, no third parties — just GitHub.
+- When you tap **Update now**, it downloads the update APK from the release
+  asset server and hands it to the system installer. Nothing is uploaded,
+  ever: there is no upload, sync or telemetry code anywhere in the app.
+- The check is silent and once per session; if you tap **Later**, the
+  updater stays quiet until the app restarts.
 
 ## How your documents are handled
 
@@ -39,13 +49,12 @@ does not do with your data.
 - **Local crash logs** (only if a crash happens) inside `files/logs`. These
   never leave the device unless you choose to share them yourself.
 
-## The one online action: Translate
+## Translating selected text
 
-READR has no translation API, no keys and no internet permission. When you
-select text and tap **Translate**, READR asks your **browser** to open the
-official Google Translate web app with exactly the text you selected. Your
-browser makes that request — READR itself stays fully offline, and nothing
-is sent unless you tap Translate.
+READR has no translation API and no keys. When you select text and tap
+**Translate**, READR asks your **browser** to open the official Google
+Translate web app with exactly the text you selected. Your browser makes
+that request — READR itself sends nothing unless you tap Translate.
 
 ## Removing your data
 

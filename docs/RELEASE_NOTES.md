@@ -1,3 +1,74 @@
+# READR 1.3.0 — in-app update system
+
+READR now keeps itself current straight from GitHub Releases — no Play
+Store, no manual sideloading chains, and no change to the app's offline
+core.
+
+## Check once, quietly, at launch
+
+Every time READR starts it asks `api.github.com` for the **latest release**
+of the repository — one small request, once per session, with short
+timeouts. If there is nothing newer, or the network is unavailable, or
+GitHub rate-limits the device, READR stays completely silent: the launch
+looks and behaves exactly like before. The chosen release must be a
+published (non-draft, non-pre-release) version with an APK attached.
+
+## The update dialog
+
+When the release tag is a strictly newer version than the installed one
+(numeric comparison — `v1.10.0` correctly beats `v1.9.9`, malformed tags
+never trigger anything), a sage-green Material 3 dialog appears over
+whatever screen you are on:
+
+- **Current version → latest version** as two soft pills with an arrow.
+- The **release notes**, rendered as readable plain text straight from the
+  release body.
+- **Update now** — starts the download; **Later** — closes the dialog and
+  suppresses every further prompt for the rest of the session, so there is
+  no nagging and no repeated popup until the app is restarted.
+
+## Download → verify → install
+
+Tapping **Update now** streams the APK attached to the release — the asset
+URL comes from the API response, nothing is hardcoded — with a live
+progress bar, percentage and byte counters (16 KB chunks, ~1% progress
+steps). When the bytes are in, the file is verified: exact size match
+against the release asset and an APK/ZIP header check. Only then is the
+system package installer launched with the verified file; Android shows its
+own confirmation screens and asks for "Install unknown apps" permission on
+the first update only.
+
+Failures stay graceful and local: network errors, timeouts, incomplete or
+damaged downloads produce a friendly message with **Try again** / **Later**
+— never a crash, never a partial install. A completed APK that you backed
+out of is reused on the next attempt instead of being downloaded twice, and
+cancelling mid-download deletes the partial file cleanly.
+
+## Your data survives the update
+
+The update is a normal Android package update: same applicationId
+(`com.readr.app`), same release signing key, strictly increasing
+versionCode. Bookshelf, reading positions, bookmarks, highlights,
+preferences and paper settings all survive — no export or backup is needed.
+
+## Under the hood
+
+- `domain/update/UpdateLogic.kt` — version parsing/comparison and markdown
+  release-note cleanup (pure JVM, unit-tested).
+- `domain/update/GitHubRelease.kt` — kotlinx.serialization DTOs for the
+  Releases API and the APK asset picker (prefers `READR.apk`, ignores
+  checksums and debug builds).
+- `domain/update/UpdateManager.kt` — the state machine: check, prompt,
+  download, verify, install; one network check per session, silent failure,
+  cached-APK reuse.
+- `ui/update/UpdateDialog.kt` — the Material 3 dialog using the shared
+  sage-green scheme.
+- Manifest: `INTERNET` (update check/download only) and
+  `REQUEST_INSTALL_PACKAGES`; a `FileProvider` serves the verified APK to
+  the installer. `versionCode 6`, `versionName 1.3.0`.
+
+---
+
 # READR 1.2.0 — vertical & horizontal page navigation
 
 READR keeps its minimalist, gesture-based reading; this release adds a choice

@@ -8,6 +8,7 @@ import com.readr.app.data.db.ReadrDatabase.Companion.MIGRATION_1_2
 import com.readr.app.data.prefs.PreferencesRepository
 import com.readr.app.data.repo.DocumentRepository
 import com.readr.app.domain.model.TextDocument
+import com.readr.app.domain.update.UpdateManager
 import com.readr.app.importer.DocumentImporter
 import java.io.File
 
@@ -22,6 +23,9 @@ class AppContainer(val appContext: Context) {
     ).addMigrations(MIGRATION_1_2).build()
 
     val preferencesRepository = PreferencesRepository(appContext)
+
+    /** In-app updater: GitHub Releases check, download and install (1.3.0+). */
+    val updateManager = UpdateManager(appContext)
 
     val documentsDir: File = File(appContext.filesDir, "documents").apply { mkdirs() }
     val coversDir: File = File(appContext.filesDir, "covers").apply { mkdirs() }

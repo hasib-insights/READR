@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -24,6 +26,8 @@ import com.readr.app.ui.home.HomeScreen
 import com.readr.app.ui.reader.ReaderScreen
 import com.readr.app.ui.settings.SettingsScreen
 import com.readr.app.ui.theme.READRTheme
+import com.readr.app.ui.update.UpdateDialog
+import com.readr.app.domain.update.UpdateUiState
 
 object Routes {
     const val HOME = "home"
@@ -54,6 +58,12 @@ fun READRApp() {
     }
 
     CompositionLocalProvider(AppContainer.Local provides container) {
+        // One lightweight GitHub Releases check per app launch; the dialog
+        // floats over whatever screen READR is showing.
+        val updateManager = remember { container.updateManager }
+        val updateState by updateManager.state.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { updateManager.checkOnLaunch() }
+
         READRTheme(darkTheme = darkTheme) {
             val navController = rememberNavController()
 
@@ -94,6 +104,15 @@ fun READRApp() {
                         ReaderScreen(documentId = id, onBack = { navController.popBackStack() })
                     }
                 }
+            }
+
+            when (val s = updateState) {
+                is UpdateUiState.Available,
+                    is UpdateUiState.Downloading,
+                    is UpdateUiState.ReadyToInstall,
+                    is UpdateUiState.Failed,
+                    -> UpdateDialog(state = s, manager = updateManager)
+                else -> Unit
             }
         }
     }
