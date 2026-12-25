@@ -58,9 +58,10 @@ Current version: **1.1.0** (released 2026-12-25) · Requires Android 7.0 (API 24
   always one tap away.
 - **Paper Studio** — eight reading surfaces (Warm Cream, Classic White,
   Vintage, Recycled, Parchment, Sepia, Soft Gray, Dark Reading Mode) with a
-  live preview and three grain intensities.
+  live preview and three grain intensities, in the reader's settings sheet.
 - **Eye Comfort** — warm reading mode, custom page & text colours, font size
-  and family, line spacing, margins and brightness controls.
+  and family, line spacing, margins and brightness controls, one tap away in
+  the reader's settings sheet.
 - **Bookmarks & progress** — bookmark any page or paragraph, track reading
   progress per document, continue any book in one tap.
 - **Selection actions** — long-press a paragraph in EPUB, DOCX or TXT to
@@ -94,7 +95,9 @@ The reading screen uses a subtle, realistic paper grain texture by default —
 launch**. The texture is lightweight (one tiled asset, drawn behind the text
 so glyphs stay perfectly sharp), and the selected paper applies to EPUB, DOCX
 and TXT. PDF keeps its original appearance by default, with an optional dark
-rendering filter for night reading.
+rendering filter for night reading. Every paper, typography and comfort
+control lives in the reader's settings sheet — tap the tune icon while
+reading; since 1.1.0 there is no separate Paper Studio screen.
 
 ## Technology stack
 
@@ -102,7 +105,8 @@ rendering filter for night reading.
 - **MVVM** architecture with Kotlin Coroutines & Flow
 - **Room** database for library, positions and bookmarks
 - **DataStore** preferences for reading settings
-- **Android Storage Access Framework** for imports
+- **Android Storage Access Framework** for document access — files are read
+  in place with persistable read permissions; nothing is copied (1.1.0)
 - Android **PdfRenderer** for PDF (no third-party PDF SDK)
 - Hand-built EPUB (zip + XML pull parsing) and DOCX engines — chosen over
   Readium/Apache POI to keep the APK small, fully offline and under READR's
@@ -111,8 +115,7 @@ rendering filter for night reading.
 
 Project layout: `domain/model`, `data/db`, `data/prefs`, `data/repo`,
 `engine/pdf`, `engine/epub`, `engine/docx`, `engine/txt`, `importer`,
-`ui/*` (library, reader, paper, comfort, settings, details, components,
-theme), `di`, `util`.
+`ui/*` (home, reader, details, settings, components, theme), `di`, `util`.
 
 ## Privacy
 
@@ -168,8 +171,8 @@ are welcome:
 2. Make your change with tests where practical (`app/src/test`).
 3. Run `./gradlew :app:testDebugUnitTest` and open a pull request.
 
-Good first issues: EPUB CSS-lite styling, PDF text selection, library
-collections, more paper themes.
+Good first issues: EPUB CSS-lite styling, PDF text extraction for
+selection, more paper themes, per-document reading statistics.
 
 ## Release history
 
