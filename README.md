@@ -43,7 +43,7 @@ nothing about your documents or reading is ever uploaded.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.3.0** (released 2026-12-25) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.3.1** (released 2026-12-26) · Requires Android 7.0 (API 24) or newer.
 
 > **The app updates itself.** From 1.3.0 on, READR checks GitHub Releases at
 > launch and offers one-tap updates in a Material 3 dialog — see
@@ -253,6 +253,14 @@ selection, more paper themes, per-document reading statistics.
 
 ## Release history
 
+- **1.3.1** (2026-12-26) — global PDF zoom fix. Zooming a PDF now scales
+  **every page together** as one document plane (one shared transform on the
+  container, not per page), fixing the bug where the page below drifted up
+  and the zoomed page's content spread down while reading a stacked-pages
+  PDF. Pages keep their order and positions, the content under the fingers
+  stays anchored, the reading position survives zooming, and page-turn /
+  column-scroll drags still work at zoom 1. Zoom math is unit-tested.
+  ([notes](docs/RELEASE_NOTES.md))
 - **1.3.0** (2026-12-25) — in-app update system. READR checks the latest
   GitHub Release at launch (one lightweight, silent request) and offers
   newer versions in a Material 3 dialog with release notes, live download

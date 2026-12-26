@@ -1,3 +1,52 @@
+# READR 1.3.1 — global PDF zoom fix
+
+One focused fix, no new features: zooming a PDF now zooms **every page
+together**, and pages can no longer jump above or below each other while
+zooming.
+
+## What was wrong
+
+Each PDF page applied the shared zoom and pan values through its own
+transform, scaled around **its own centre**, while the pan offset was
+anchored around the pinch position on **the page under the fingers**. With
+pages stacked in the scrolling column, the pan computed for page N was then
+applied to pages N±1 in their own, different coordinate frames: the sibling
+page drifted upward, the zoomed page's content spread downward, and pages
+appeared to swap places. One shared offset can never be correct for several
+different anchor frames — so the per-page transform was the root cause, not
+a tuning problem.
+
+## The fix
+
+- **One document plane.** The scale + pan transform now lives on the
+  container that holds every page (both the pager and the scrolling
+  column), instead of on each page. Zooming enlarges or reduces **all pages
+  simultaneously by exactly the same scale**, laid out as a single plane —
+  page order, slots and relative positions are preserved by construction at
+  every zoom level.
+- **Fingers stay anchored.** The pinch centroid math runs against the
+  viewport, so the page content under your fingers remains at the same
+  screen position throughout the gesture, in both modes.
+- **Reading position survives zooming.** The transform is purely visual
+  (applied after layout): the current page, the scroll offset and the page
+  slider are untouched, and vertical scrolling stays smooth at zoom 1 and
+  after returning to it.
+- **Navigation still owns plain drags.** The gesture handler now intercepts
+  pointers one pass earlier (an ancestor of the pager/column), so a pinch is
+  claimed before the scrollable reacts, while a plain one-finger drag at
+  zoom 1 still turns pages / scrolls the column exactly as before. While
+  zoomed, drags pan the document and page turns stay locked, as in 1.2.0.
+- **The zoom math is unit-tested.** The anchor, clamp and step equations
+  moved into a pure `PdfZoomMath` object with tests proving the
+  finger-anchored stationarity, the pan bounds and that two points on
+  different pages keep their relative distance under zoom.
+
+Vertical page mode, horizontal page mode, pinch in/out, double-tap zoom,
+the dark PDF filter, fit-width rendering, page slider and bookmarks are all
+unchanged. `versionCode 7`, `versionName 1.3.1`.
+
+---
+
 # READR 1.3.0 — in-app update system
 
 READR now keeps itself current straight from GitHub Releases — no Play
