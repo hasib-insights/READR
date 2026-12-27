@@ -21,6 +21,20 @@
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Text selection "Translate": prefer the installed Google Translate app
+         (official ACTION_TRANSLATE intent), fall back to the official
+         translate.google.com web app in the browser. These <queries> entries
+         make the handlers visible to resolveActivity on Android 11+. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TRANSLATE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".ReadrApplication"
         android:allowBackup="true"

@@ -58,4 +58,16 @@ class TranslateTest {
         assertEquals("Spanish", Translate.languageLabel("es"))
         assertEquals("xx", Translate.languageLabel("xx"))
     }
+
+    @Test
+    fun `prepareSelection cleans control characters for the intent hand-off`() {
+        assertEquals("line1 line2 x", Translate.prepareSelection("line1\nline2\u2028x\u0007"))
+        assertEquals("trimmed", Translate.prepareSelection("  trimmed  "))
+    }
+
+    @Test
+    fun `prepareSelection caps at the same limit as the web fallback`() {
+        assertEquals(4500, Translate.prepareSelection("a".repeat(10_000)).length)
+        assertTrue(Translate.prepareSelection("   ").isEmpty())
+    }
 }

@@ -55,6 +55,31 @@ class PdfReader private constructor(private val pfd: ParcelFileDescriptor) : Aut
         }
     }
 
+    /**
+     * (width, height) of [index] in PDF points (1/72 in), cached. The text
+     * layer maps extracted word boxes onto the rendered page by dividing by
+     * these — page sizes can differ within one document.
+     */
+    @Synchronized
+    fun pageSize(index: Int): Pair<Int, Int> {
+        check(!closed) { "PdfReader is closed" }
+        return pageSizes.getOrPut(index) {
+            renderer.openPage(index).use { page -> page.width to page.height }
+        }
+    }
+
+    /**
+     * A read-only duplicate of the source descriptor for secondary parsers:
+     * the text layer keeps its own file handle so rendering and extraction
+     * never contend for one descriptor.
+     */
+    fun openTextSource(): ParcelFileDescriptor {
+        check(!closed) { "PdfReader is closed" }
+        return pfd.dup()
+    }
+
+    private val pageSizes = HashMap<Int, Pair<Int, Int>>()
+
     /** Renders [index] at the requested bitmap width, cached per (page, width). */
     @Synchronized
     fun renderPage(index: Int, targetWidth: Int): Bitmap {

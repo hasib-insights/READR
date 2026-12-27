@@ -43,7 +43,7 @@ nothing about your documents or reading is ever uploaded.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.3.1** (released 2026-12-26) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.4.0** (released 2026-12-27) · Requires Android 7.0 (API 24) or newer.
 
 > **The app updates itself.** From 1.3.0 on, READR checks GitHub Releases at
 > launch and offers one-tap updates in a Material 3 dialog — see
@@ -253,6 +253,16 @@ selection, more paper themes, per-document reading statistics.
 
 ## Release history
 
+- **1.4.0** (2026-12-27) — text selection, copy & Google Translate.
+  Character-level selection with drag handles in every format and both
+  reading modes; a real PDF text layer (pdfbox-android) so selection
+  follows glyphs instead of the whole-page image; a minimalist sage
+  `[ Copy ] [ Translate ]` toolbar near the selection; Translate hands only
+  the selected text to the installed Google Translate app (official
+  `ACTION_TRANSLATE`), falling back to the official translate.google.com
+  web app; scanned/image-only PDF pages say OCR is required instead of
+  pretending to be selectable.
+  ([notes](docs/RELEASE_NOTES.md))
 - **1.3.1** (2026-12-26) — global PDF zoom fix. Zooming a PDF now scales
   **every page together** as one document plane (one shared transform on the
   container, not per page), fixing the bug where the page below drifted up

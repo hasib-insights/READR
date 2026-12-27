@@ -1,3 +1,45 @@
+# READR 1.4.0 — text selection, copy & Google Translate
+
+Select, copy and translate while reading — with a real text layer in PDFs.
+
+## What's new
+
+- **Character-level text selection** in every format: long-press selects the
+  word under the finger, dragging extends the selection across lines, and
+  two sage handles fine-tune the edges — in both Vertical and Horizontal
+  reading modes. Plain drags still scroll and turn pages, taps still toggle
+  the chrome, and pinch zoom still owns multi-finger gestures.
+- **PDF gets a real text layer.** A new extraction engine (pdfbox-android,
+  pure Java, no native code) reads the same document the renderer draws and
+  produces words with their exact boxes, so selection follows the glyphs
+  instead of grabbing the whole page as an image. Word boxes are hit-tested
+  against the rendered page and stay accurate through the plane zoom.
+- **A minimalist selection toolbar** floats near the selection:
+  `[ Copy ]  [ Translate ]` (plus Highlight for text documents, preserving
+  the existing bookmark flow). It hides when the selection clears and shows
+  a quiet "Copied" pill after copying.
+- **Translate goes straight to Google Translate.** One tap on Translate
+  hands only the selected text to the installed Google Translate app via
+  the official `ACTION_TRANSLATE` intent (Android 13+; on older versions it
+  falls through automatically). If the app is not installed, READR opens
+  the official translate.google.com web app with the text prefilled — no
+  scraping APIs, no keys, no paid cloud APIs, nothing sent automatically.
+- **Scanned pages are treated honestly.** An image-only PDF page has no
+  text layer, so long-pressing it shows a hint — "Scanned page — OCR is
+  needed for text selection" — instead of pretending text is selectable.
+
+## Notes
+
+- The translate sheet with manual language pickers is superseded by the
+  direct flow: Google Translate handles source/target detection itself. The
+  saved target language from 1.3.0 still drives the web fallback.
+- Extraction runs lazily per page, is cached for a handful of pages and
+  streams from the existing file descriptor — no full-document load, no
+  extra memory on low-RAM devices, and the app stays offline-first.
+- `versionCode 8`, `versionName 1.4.0`.
+
+---
+
 # READR 1.3.1 — global PDF zoom fix
 
 One focused fix, no new features: zooming a PDF now zooms **every page

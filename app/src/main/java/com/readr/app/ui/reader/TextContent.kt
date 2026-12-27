@@ -1,14 +1,10 @@
 package com.readr.app.ui.reader
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,10 +12,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,14 +26,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,20 +36,23 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -71,6 +63,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,16 +74,14 @@ import com.readr.app.domain.model.StyledSpan
 import com.readr.app.domain.model.TextBlock
 import com.readr.app.domain.model.TextDocument
 import com.readr.app.domain.model.plainText
+import com.readr.app.ui.reader.selection.SelectionMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** Soft sage highlight behind the paragraph the user long-pressed. */
-private val SelectionHighlight = Color(0x2E7A9B76)
-private val SelectionBarBg = Color(0xE61C1A17)
-private val SelectionBarFg = Color(0xFFD8CFBC)
+import kotlin.math.roundToInt
 
 fun fontFamilyOf(font: ReaderFont): FontFamily = when (font) {
     ReaderFont.SERIF -> FontFamily.Serif
@@ -121,10 +112,33 @@ fun buildAnnotated(spans: List<StyledSpan>): AnnotatedString = buildAnnotatedStr
     }
 }
 
+/** The block text with the selected character range highlighted underneath. */
+private fun buildAnnotatedSelected(spans: List<StyledSpan>, range: IntRange?): AnnotatedString {
+    val base = buildAnnotated(spans)
+    if (range == null || range.isEmpty()) return base
+    val end = (range.last + 1).coerceAtMost(base.length)
+    if (range.first >= end) return base
+    return buildAnnotatedString {
+        append(base)
+        addStyle(SpanStyle(background = SelectionHighlight), range.first, end)
+    }
+}
+
+/** Character-level selection inside one text block. */
+internal data class BlockSelection(val blockIndex: Int, val start: Int, val end: Int) {
+    val range: IntRange get() = SelectionMath.normalize(start, end)
+}
+
 /**
  * The unified text reader for EPUB, DOCX and TXT: paper background with grain,
  * adjustable typography and margins, chapter navigation and lazy block loading
  * (TXT streams paragraphs from disk on demand).
+ *
+ * Text selection: long-press selects the word under the finger, dragging
+ * extends it across lines, the two sage handles fine-tune the edges — in
+ * both reading modes. The small toolbar near the selection offers Copy,
+ * Translate and Highlight; plain drags still scroll/turn pages, taps still
+ * toggle the chrome.
  */
 @Composable
 fun TextContent(
@@ -154,10 +168,58 @@ fun TextContent(
     val lineHeight = (prefs.fontSizeSp * prefs.lineSpacing).sp
     val margin = prefs.marginDp.dp
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
-    // Long-press selection: one paragraph at a time, never triggered by
-    // scrolling. The selection bar offers Copy, Translate and Highlight.
-    var selectedBlock by remember { mutableStateOf<Int?>(null) }
+    // Character selection: one block at a time, started by long-press. Tap
+    // clears it (and otherwise toggles the chrome, as before).
+    var selection by remember { mutableStateOf<BlockSelection?>(null) }
+    var copiedFlash by remember { mutableStateOf(false) }
+
+    fun selectedText(): String {
+        val sel = selection ?: return ""
+        val (chapter, blockIndex) = locateBlock(cumStarts, sel.blockIndex)
+        val block = document.chapters.getOrNull(chapter)?.blockAt(blockIndex) ?: return ""
+        val text = runCatching { block.plainText() }.getOrDefault("")
+        val range = sel.range
+        return runCatching { text.substring(range.first, (range.last + 1).coerceAtMost(text.length)) }
+            .getOrDefault("")
+    }
+
+    fun clearSelection() {
+        selection = null
+    }
+
+    // Clear the selection when the reading context moves under it.
+    LaunchedEffect(mode) { selection = null }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { clearSelection() }
+    }
+
+    fun copySelection() {
+        val text = selectedText()
+        if (text.isNotEmpty()) {
+            clipboard.setText(AnnotatedString(text))
+            copiedFlash = true
+            scope.launch {
+                delay(1200)
+                copiedFlash = false
+            }
+        }
+    }
+
+    fun translateSelection() {
+        val text = selectedText()
+        clearSelection()
+        if (text.isNotBlank()) onTranslate(text)
+    }
+
+    fun highlightSelection() {
+        val sel = selection ?: return
+        val text = selectedText()
+        val (chapter, blockIndex) = locateBlock(cumStarts, sel.blockIndex)
+        clearSelection()
+        if (text.isNotBlank()) vm.toggleTextBookmark(chapter, blockIndex, text)
+    }
 
     // Resume the saved position once, on first open only (vertical restores
     // the list, horizontal restores the pager when pages finish building).
@@ -234,12 +296,32 @@ fun TextContent(
                 }
         }
 
+        val tapWhenSelected = {
+            if (selection != null) clearSelection() else onToggleChrome()
+        }
+        val selectionCallbacks = SelectionCallbacks(
+            start = { index, range -> selection = BlockSelection(index, range.first, range.last) },
+            extend = { index, offset ->
+                val sel = selection
+                if (sel != null && sel.blockIndex == index) {
+                    selection = BlockSelection(index, sel.start, offset)
+                }
+            },
+            edge = { index, isStart, offset ->
+                val sel = selection
+                if (sel != null && sel.blockIndex == index) {
+                    selection = if (isStart) BlockSelection(index, offset, sel.end)
+                    else BlockSelection(index, sel.start, offset)
+                }
+            },
+        )
+
         if (mode == ReadingMode.VERTICAL) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onTap = { onToggleChrome() }) },
+                .pointerInput(Unit) { detectTapGestures(onTap = { tapWhenSelected() }) },
             contentPadding = PaddingValues(
                 start = margin, end = margin, top = 72.dp, bottom = 140.dp,
             ),
@@ -249,14 +331,17 @@ fun TextContent(
                 val block = document.chapters[chapter].blockAt(blockIndex)
                 BlockItem(
                     block = block,
+                    index = index,
                     font = font,
                     fontSize = prefs.fontSizeSp,
                     lineHeight = lineHeight,
                     textColor = textColor,
-                    isSelected = index == selectedBlock,
-                    onLongPress = {
-                        selectedBlock = if (selectedBlock == index) null else index
-                    },
+                    selectionRange = selection?.takeIf { it.blockIndex == index }?.range,
+                    callbacks = selectionCallbacks,
+                    onCopy = ::copySelection,
+                    onTranslate = ::translateSelection,
+                    onHighlight = ::highlightSelection,
+                    showCopied = copiedFlash,
                     imageLoader = { src -> vm.loadImageBytes(src) },
                     modifier = Modifier.padding(bottom = if (block is TextBlock.Paragraph) 10.dp else 12.dp),
                 )
@@ -286,12 +371,14 @@ fun TextContent(
                         lineHeight = lineHeight,
                         margin = margin,
                         textColor = textColor,
-                        selectedBlock = selectedBlock,
-                        onLongPress = { index ->
-                            selectedBlock = if (selectedBlock == index) null else index
-                        },
+                        selection = selection,
+                        callbacks = selectionCallbacks,
+                        onCopy = ::copySelection,
+                        onTranslate = ::translateSelection,
+                        onHighlight = ::highlightSelection,
+                        showCopied = copiedFlash,
                         imageLoader = { src -> vm.loadImageBytes(src) },
-                        onTap = onToggleChrome,
+                        onTap = tapWhenSelected,
                     )
                 }
             }
@@ -309,66 +396,33 @@ fun TextContent(
                     }
             }
         }
-
-        AnimatedVisibility(
-            visible = selectedBlock != null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 128.dp),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
-        ) {
-            val selected = selectedBlock
-            if (selected != null) {
-                val (chapter, blockIndex) = locateBlock(cumStarts, selected)
-                val selectedText = runCatching {
-                    document.chapters[chapter].blockAt(blockIndex).plainText()
-                }.getOrDefault("")
-                SelectionBar(
-                    onCopy = {
-                        clipboard.setText(AnnotatedString(selectedText))
-                        selectedBlock = null
-                    },
-                    onTranslate = {
-                        if (selectedText.isNotBlank()) onTranslate(selectedText)
-                        selectedBlock = null
-                    },
-                    onHighlight = {
-                        vm.toggleTextBookmark(chapter, blockIndex, selectedText)
-                        selectedBlock = null
-                    },
-                    onClose = { selectedBlock = null },
-                )
-            }
-        }
     }
 }
+
+/** Position→selection wiring passed down to the rendering blocks. */
+private data class SelectionCallbacks(
+    val start: (Int, IntRange) -> Unit,
+    val extend: (Int, Int) -> Unit,
+    val edge: (Int, Boolean, Int) -> Unit,
+)
 
 @Composable
 private fun BlockItem(
     block: TextBlock,
+    index: Int,
     font: FontFamily,
     fontSize: Int,
     lineHeight: TextUnit,
     textColor: Color,
+    selectionRange: IntRange?,
+    callbacks: SelectionCallbacks,
+    onCopy: () -> Unit,
+    onTranslate: () -> Unit,
+    onHighlight: () -> Unit,
+    showCopied: Boolean,
     imageLoader: (String) -> ByteArray?,
-    isSelected: Boolean = false,
-    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Long-press selects a paragraph (Copy / Translate / Highlight); the tap
-    // itself is left unconsumed so the chrome toggle keeps working.
-    val pressable = if (onLongPress != null) {
-        modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) }
-    } else {
-        modifier
-    }
-    val selectable = if (isSelected) {
-        pressable.background(SelectionHighlight, RoundedCornerShape(6.dp))
-    } else {
-        pressable
-    }
-
     when (block) {
         is TextBlock.Paragraph -> {
             if (block.imageSource != null) {
@@ -379,46 +433,95 @@ private fun BlockItem(
                 )
                 return
             }
-            if (block.headingLevel > 0) {
-                val headingScale = when (block.headingLevel) {
-                    1 -> 1.62f
-                    2 -> 1.42f
-                    3 -> 1.26f
-                    4 -> 1.15f
-                    else -> 1.05f
-                }
-                Text(
-                    text = buildAnnotated(block.spans),
-                    color = textColor,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = (fontSize * headingScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = (fontSize * headingScale * 1.25f).sp,
-                    modifier = selectable.padding(top = 12.dp, bottom = 2.dp),
-                )
-            } else if (block.spans.all { it.text.isBlank() }) {
-                // Blank line between paragraphs
-                Box(modifier = modifier.height((fontSize / 2).dp))
-            } else if (block.isListItem) {
-                Row(modifier = selectable, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("•", color = textColor, fontSize = fontSize.sp, fontFamily = font)
-                    Text(
-                        text = buildAnnotated(block.spans),
+            val plain = remember(block) { block.plainText() }
+            val annotated = remember(block, selectionRange) {
+                buildAnnotatedSelected(block.spans, selectionRange)
+            }
+            val selectable = selectionRange != null
+            when {
+                block.headingLevel > 0 -> {
+                    val headingScale = when (block.headingLevel) {
+                        1 -> 1.62f
+                        2 -> 1.42f
+                        3 -> 1.26f
+                        4 -> 1.15f
+                        else -> 1.05f
+                    }
+                    SelectableText(
+                        annotated = annotated,
+                        plain = plain,
                         color = textColor,
-                        fontSize = fontSize.sp,
-                        lineHeight = lineHeight,
-                        fontFamily = font,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = fontSize * headingScale,
+                        lineHeight = (fontSize * headingScale * 1.25f).sp,
+                        index = index,
+                        selectionRange = selectionRange,
+                        callbacks = callbacks,
+                        onCopy = onCopy,
+                        onTranslate = onTranslate,
+                        onHighlight = onHighlight,
+                        showCopied = showCopied && selectable,
+                        fontWeight = FontWeight.SemiBold,
+                        topPadding = 12,
+                        bottomPadding = 2,
+                        modifier = modifier,
                     )
                 }
-            } else {
-                Text(
-                    text = buildAnnotated(block.spans),
-                    color = textColor,
-                    fontSize = fontSize.sp,
-                    lineHeight = lineHeight,
-                    fontFamily = font,
-                    modifier = selectable,
-                )
+
+                block.spans.all { it.text.isBlank() } -> {
+                    // Blank line between paragraphs
+                    Box(modifier = modifier.height((fontSize / 2).dp))
+                }
+
+                block.isListItem -> {
+                    Row(
+                        modifier = modifier,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("•", color = textColor, fontSize = fontSize.sp, fontFamily = font)
+                        SelectableText(
+                            annotated = annotated,
+                            plain = plain,
+                            color = textColor,
+                            fontFamily = font,
+                            fontSize = fontSize.toFloat(),
+                            lineHeight = lineHeight,
+                            index = index,
+                            selectionRange = selectionRange,
+                            callbacks = callbacks,
+                            onCopy = onCopy,
+                            onTranslate = onTranslate,
+                            onHighlight = onHighlight,
+                            showCopied = showCopied && selectable,
+                            fontWeight = null,
+                            topPadding = 0,
+                            bottomPadding = 0,
+                            modifier = Modifier,
+                        )
+                    }
+                }
+
+                else -> {
+                    SelectableText(
+                        annotated = annotated,
+                        plain = plain,
+                        color = textColor,
+                        fontFamily = font,
+                        fontSize = fontSize.toFloat(),
+                        lineHeight = lineHeight,
+                        index = index,
+                        selectionRange = selectionRange,
+                        callbacks = callbacks,
+                        onCopy = onCopy,
+                        onTranslate = onTranslate,
+                        onHighlight = onHighlight,
+                        showCopied = showCopied && selectable,
+                        fontWeight = null,
+                        topPadding = 0,
+                        bottomPadding = 0,
+                        modifier = modifier,
+                    )
+                }
             }
         }
 
@@ -447,6 +550,132 @@ private fun BlockItem(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * One selectable run of text: the highlight canvas sits behind the glyphs,
+ * long-press starts a word selection, dragging extends it, the two handles
+ * fine-tune the edges, and the toolbar floats right below the selection.
+ */
+@Composable
+private fun SelectableText(
+    annotated: AnnotatedString,
+    plain: String,
+    color: Color,
+    fontFamily: FontFamily,
+    fontSize: Float,
+    lineHeight: TextUnit,
+    index: Int,
+    selectionRange: IntRange?,
+    callbacks: SelectionCallbacks,
+    onCopy: () -> Unit,
+    onTranslate: () -> Unit,
+    onHighlight: () -> Unit,
+    showCopied: Boolean,
+    fontWeight: FontWeight?,
+    topPadding: Int,
+    bottomPadding: Int,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    Box(modifier) {
+        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        var dragBase by remember { mutableStateOf<Offset?>(null) }
+        var dragAccumulated by remember { mutableStateOf(Offset.Zero) }
+
+        Canvas(Modifier.matchParentSize()) {
+            val l = layout ?: return@Canvas
+            val range = selectionRange ?: return@Canvas
+            for (rect in SelectionMath.lineRects(l, range)) {
+                drawRect(SelectionHighlight, topLeft = rect.topLeft, size = rect.size)
+            }
+        }
+
+        val gesture = Modifier
+            .padding(top = topPadding.dp, bottom = bottomPadding.dp)
+            .pointerInput(index) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { pos ->
+                        val l = layout ?: return@detectDragGesturesAfterLongPress
+                        val off = l.getOffsetForPosition(pos)
+                        val word = SelectionMath.wordRangeNearest(plain, off) ?: return@detectDragGesturesAfterLongPress
+                        callbacks.start(index, word)
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val l = layout ?: return@detectDragGesturesAfterLongPress
+                        val sel = selectionRange ?: return@detectDragGesturesAfterLongPress
+                        val off = l.getOffsetForPosition(change.position)
+                        callbacks.extend(index, off)
+                    },
+                    onDragEnd = { dragBase = null },
+                    onDragCancel = { dragBase = null },
+                )
+            }
+
+        Text(
+            text = annotated,
+            color = color,
+            fontFamily = fontFamily,
+            fontSize = fontSize.sp,
+            fontWeight = fontWeight,
+            lineHeight = lineHeight,
+            onTextLayout = { layout = it },
+            modifier = Modifier.then(gesture),
+        )
+
+        val l = layout
+        val range = selectionRange
+        if (l != null && range != null) {
+            val rects = remember(l, range) { SelectionMath.lineRects(l, range) }
+            val firstBox = remember(l, range) { SelectionMath.charBox(l, range.first) }
+            val lastBox = remember(l, range) { SelectionMath.charBox(l, range.last) }
+
+            SelectionHandle(
+                anchor = Offset(firstBox.left, firstBox.top),
+                isStart = true,
+                onDragStarted = {
+                    dragBase = Offset(firstBox.left, (firstBox.top + firstBox.bottom) / 2f)
+                    dragAccumulated = Offset.Zero
+                },
+                onDrag = { delta ->
+                    dragAccumulated += delta
+                    callbacks.edge(index, true, l.getOffsetForPosition(dragBase!! + dragAccumulated))
+                },
+                onDragEnded = { dragBase = null },
+            )
+            SelectionHandle(
+                anchor = Offset(lastBox.right, lastBox.top),
+                isStart = false,
+                onDragStarted = {
+                    dragBase = Offset(lastBox.right, (lastBox.top + lastBox.bottom) / 2f)
+                    dragAccumulated = Offset.Zero
+                },
+                onDrag = { delta ->
+                    dragAccumulated += delta
+                    callbacks.edge(index, false, l.getOffsetForPosition(dragBase!! + dragAccumulated))
+                },
+                onDragEnded = { dragBase = null },
+            )
+
+            // The toolbar floats just below the last selected line.
+            val padPx = with(density) { 6.dp.toPx() }
+            val lastRect = rects.lastOrNull() ?: lastBox
+            SelectionToolbar(
+                onCopy = onCopy,
+                onTranslate = onTranslate,
+                onHighlight = onHighlight,
+                modifier = Modifier
+                    .offset { IntOffset(0, (lastRect.bottom + padPx).roundToInt()) }
+                    .align(Alignment.TopStart),
+            )
+            CopiedPill(
+                visible = showCopied,
+                modifier = Modifier
+                    .offset { IntOffset(0, (lastRect.bottom + padPx + 52.dp.roundToPx()).roundToInt()) },
+            )
         }
     }
 }
@@ -498,8 +727,12 @@ private fun TextPageView(
     lineHeight: TextUnit,
     margin: Dp,
     textColor: Color,
-    selectedBlock: Int?,
-    onLongPress: (Int) -> Unit,
+    selection: BlockSelection?,
+    callbacks: SelectionCallbacks,
+    onCopy: () -> Unit,
+    onTranslate: () -> Unit,
+    onHighlight: () -> Unit,
+    showCopied: Boolean,
     imageLoader: (String) -> ByteArray?,
     onTap: () -> Unit,
 ) {
@@ -515,66 +748,20 @@ private fun TextPageView(
             val block = document.chapters[chapter].blockAt(blockIndex)
             BlockItem(
                 block = block,
+                index = index,
                 font = font,
                 fontSize = fontSize,
                 lineHeight = lineHeight,
                 textColor = textColor,
-                isSelected = index == selectedBlock,
-                onLongPress = { onLongPress(index) },
+                selectionRange = selection?.takeIf { it.blockIndex == index }?.range,
+                callbacks = callbacks,
+                onCopy = onCopy,
+                onTranslate = onTranslate,
+                onHighlight = onHighlight,
+                showCopied = showCopied,
                 imageLoader = imageLoader,
                 modifier = Modifier.padding(bottom = if (block is TextBlock.Paragraph) 10.dp else 12.dp),
             )
         }
-    }
-}
-
-/** The small floating menu shown after a paragraph is long-pressed. */
-@Composable
-private fun SelectionBar(
-    onCopy: () -> Unit,
-    onTranslate: () -> Unit,
-    onHighlight: () -> Unit,
-    onClose: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = SelectionBarBg,
-        shadowElevation = 6.dp,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SelectionAction(Icons.Filled.ContentCopy, "Copy", onCopy)
-            SelectionAction(Icons.Filled.Translate, "Translate", onTranslate)
-            SelectionAction(Icons.Filled.BookmarkBorder, "Highlight", onHighlight)
-            IconButton(onClick = onClose) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = "Close selection menu",
-                    tint = SelectionBarFg,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectionAction(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = SelectionBarFg, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = SelectionBarFg, style = MaterialTheme.typography.labelLarge)
     }
 }

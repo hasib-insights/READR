@@ -16,8 +16,8 @@ android {
         applicationId = "com.readr.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.3.1"
+        versionCode = 8
+        versionName = "1.4.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -70,13 +70,22 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+            all {
+                // Maven Central rate-limits Robolectric's android-all jars
+                // per IP; the Aliyun mirror serves them without a cap.
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
+                it.systemProperty("robolectric.dependency.repo.id", "aliyun")
+            }
+        }
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-    }
-    testOptions {
-        unitTests.isReturnDefaultValues = true
     }
 }
 
@@ -100,11 +109,19 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.coil.compose)
+    // PDF text layer for selection/copy/translate: parses the same document
+    // PdfRenderer draws, extracting words with their boxes. Pure Java, no
+    // native code, loaded lazily per document.
+    implementation(libs.pdfbox.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Robolectric gives the PDF text-layer extraction tests the Android
+    // runtime pieces pdfbox-android touches (android.util.Log, Paint) on the
+    // JVM, without an emulator.
+    testImplementation(libs.robolectric)
     // XmlPullParser implementation for running the document engines on the JVM.
     testImplementation(libs.kxml2)
 

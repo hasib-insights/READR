@@ -23,3 +23,13 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# --- pdfbox-android (PDF text layer for selection) ---
+# Font and CMap parsing use reflection; keep the port intact (documented
+# setup in tom-roush/pdfbox-android) and silence JDK-only references in the
+# BouncyCastle artifacts it depends on.
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
+-dontwarn com.tom_roush.**
+-dontwarn org.bouncycastle.**
+-dontwarn javax.naming.**

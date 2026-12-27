@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -81,6 +82,8 @@ import com.readr.app.domain.model.ReadingPrefs
 import com.readr.app.domain.model.TextDocument
 import com.readr.app.domain.model.plainText
 import com.readr.app.ui.components.ConfirmDialog
+import com.readr.app.util.Translate
+import com.readr.app.util.TranslateLaunch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -126,15 +129,33 @@ private fun ReaderReady(
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChapters by rememberSaveable { mutableStateOf(false) }
-    var translateText by rememberSaveable { mutableStateOf<String?>(null) }
+    // PDF selection lives with the shared navigation state so page turns and
+    // mode switches can drop it together with the zoom.
+    val pdfSelection = remember { mutableStateOf<PdfSelection?>(null) }
 
     // System back closes the reader's own panels first (the sheets handle it
     // too; this is the safety net that keeps back predictable) and only then
     // lets the NavHost pop the reader.
-    BackHandler(enabled = showSettings || showChapters || translateText != null) {
+    BackHandler(enabled = showSettings || showChapters) {
         showSettings = false
         showChapters = false
-        translateText = null
+    }
+
+    // Translate: the selection goes straight to Google Translate — the
+    // installed app first, the official web app as fallback. Nothing is sent
+    // until the user taps Translate in the selection toolbar.
+    val context = LocalContext.current
+    val translateTarget by vm.prefsRepo.translateTarget
+        .collectAsStateWithLifecycle(initialValue = "en")
+    val launchTranslate: (String) -> Unit = { text ->
+        when (Translate.launchTranslate(context, text, translateTarget)) {
+            TranslateLaunch.FAILED -> Toast.makeText(
+                context,
+                "No translation app or browser available",
+                Toast.LENGTH_SHORT,
+            ).show()
+            else -> Unit
+        }
     }
 
     val isPdf = content is ReaderContent.Pdf
@@ -234,10 +255,12 @@ private fun ReaderReady(
             }.coerceIn(0, ((content as? ReaderContent.Pdf)?.pageCount ?: 1) - 1)
         }
     }
-    // Page turned (either mode): drop the zoom, persist the position.
+    // Page turned (either mode): drop the zoom and any selection, persist
+    // the position.
     LaunchedEffect(pdfCurrentPage) {
         zoom.floatValue = 1f
         pan.value = Offset.Zero
+        pdfSelection.value = null
         if (content is ReaderContent.Pdf) vm.savePage(pdfCurrentPage, content.pageCount)
     }
 
@@ -251,6 +274,7 @@ private fun ReaderReady(
         // Fresh gesture state in the new mode: never carry a zoom across.
         zoom.floatValue = 1f
         pan.value = Offset.Zero
+        pdfSelection.value = null
         when (content) {
             is ReaderContent.Pdf -> when (mode) {
                 ReadingMode.VERTICAL -> pdfListState.scrollToItem(pagerState.currentPage)
@@ -284,6 +308,8 @@ private fun ReaderReady(
                 listState = pdfListState,
                 zoom = zoom,
                 pan = pan,
+                selection = pdfSelection,
+                onTranslate = launchTranslate,
                 onTap = { chromeVisible = !chromeVisible },
             )
 
@@ -297,7 +323,7 @@ private fun ReaderReady(
                 pagesState = textPages,
                 textColor = paperText,
                 onToggleChrome = { chromeVisible = !chromeVisible },
-                onTranslate = { translateText = it },
+                onTranslate = launchTranslate,
             )
         }
 
@@ -557,14 +583,6 @@ private fun ReaderReady(
             brightness = brightness,
             onBrightnessChange = applyBrightness,
             onDismiss = { showSettings = false },
-        )
-    }
-
-    translateText?.let { selection ->
-        TranslateSheet(
-            text = selection,
-            prefsRepo = vm.prefsRepo,
-            onDismiss = { translateText = null },
         )
     }
 
