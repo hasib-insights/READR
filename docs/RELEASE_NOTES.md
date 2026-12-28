@@ -29,6 +29,13 @@ Select, copy and translate while reading — with a real text layer in PDFs.
 
 ## Notes
 
+- **Updating from 1.3.1 or older: uninstall first.** Releases up to 1.3.1
+  were each built with a temporary per-run signing key, so Android refuses
+  to install 1.4.0 over them (the app disappears; data resets — a device
+  backup may offer to restore it). Installing 1.4.0 fresh works normally.
+  From 1.4.0 on, configure the repository's release-keystore secrets (see
+  `SETUP-SIGNING.md` in the release package) and every later version
+  updates in place again.
 - The translate sheet with manual language pickers is superseded by the
   direct flow: Google Translate handles source/target detection itself. The
   saved target language from 1.3.0 still drives the web fallback.
