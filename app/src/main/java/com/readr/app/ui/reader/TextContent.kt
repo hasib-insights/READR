@@ -136,8 +136,8 @@ internal data class BlockSelection(val blockIndex: Int, val start: Int, val end:
  *
  * Text selection: long-press selects the word under the finger, dragging
  * extends it across lines, the two sage handles fine-tune the edges — in
- * both reading modes. The small toolbar near the selection offers Copy,
- * Translate and Highlight; plain drags still scroll/turn pages, taps still
+ * both reading modes. The small toolbar near the selection offers exactly
+ * Copy and Translate; plain drags still scroll/turn pages, taps still
  * toggle the chrome.
  */
 @Composable
@@ -211,14 +211,6 @@ fun TextContent(
         val text = selectedText()
         clearSelection()
         if (text.isNotBlank()) onTranslate(text)
-    }
-
-    fun highlightSelection() {
-        val sel = selection ?: return
-        val text = selectedText()
-        val (chapter, blockIndex) = locateBlock(cumStarts, sel.blockIndex)
-        clearSelection()
-        if (text.isNotBlank()) vm.toggleTextBookmark(chapter, blockIndex, text)
     }
 
     // Resume the saved position once, on first open only (vertical restores
@@ -340,7 +332,6 @@ fun TextContent(
                     callbacks = selectionCallbacks,
                     onCopy = ::copySelection,
                     onTranslate = ::translateSelection,
-                    onHighlight = ::highlightSelection,
                     showCopied = copiedFlash,
                     imageLoader = { src -> vm.loadImageBytes(src) },
                     modifier = Modifier.padding(bottom = if (block is TextBlock.Paragraph) 10.dp else 12.dp),
@@ -375,8 +366,7 @@ fun TextContent(
                         callbacks = selectionCallbacks,
                         onCopy = ::copySelection,
                         onTranslate = ::translateSelection,
-                        onHighlight = ::highlightSelection,
-                        showCopied = copiedFlash,
+                            showCopied = copiedFlash,
                         imageLoader = { src -> vm.loadImageBytes(src) },
                         onTap = tapWhenSelected,
                     )
@@ -418,7 +408,6 @@ private fun BlockItem(
     callbacks: SelectionCallbacks,
     onCopy: () -> Unit,
     onTranslate: () -> Unit,
-    onHighlight: () -> Unit,
     showCopied: Boolean,
     imageLoader: (String) -> ByteArray?,
     modifier: Modifier = Modifier,
@@ -459,7 +448,6 @@ private fun BlockItem(
                         callbacks = callbacks,
                         onCopy = onCopy,
                         onTranslate = onTranslate,
-                        onHighlight = onHighlight,
                         showCopied = showCopied && selectable,
                         fontWeight = FontWeight.SemiBold,
                         topPadding = 12,
@@ -491,8 +479,7 @@ private fun BlockItem(
                             callbacks = callbacks,
                             onCopy = onCopy,
                             onTranslate = onTranslate,
-                            onHighlight = onHighlight,
-                            showCopied = showCopied && selectable,
+                                showCopied = showCopied && selectable,
                             fontWeight = null,
                             topPadding = 0,
                             bottomPadding = 0,
@@ -514,7 +501,6 @@ private fun BlockItem(
                         callbacks = callbacks,
                         onCopy = onCopy,
                         onTranslate = onTranslate,
-                        onHighlight = onHighlight,
                         showCopied = showCopied && selectable,
                         fontWeight = null,
                         topPadding = 0,
@@ -572,7 +558,6 @@ private fun SelectableText(
     callbacks: SelectionCallbacks,
     onCopy: () -> Unit,
     onTranslate: () -> Unit,
-    onHighlight: () -> Unit,
     showCopied: Boolean,
     fontWeight: FontWeight?,
     topPadding: Int,
@@ -666,7 +651,6 @@ private fun SelectableText(
             SelectionToolbar(
                 onCopy = onCopy,
                 onTranslate = onTranslate,
-                onHighlight = onHighlight,
                 modifier = Modifier
                     .offset { IntOffset(0, (lastRect.bottom + padPx).roundToInt()) }
                     .align(Alignment.TopStart),
@@ -731,7 +715,6 @@ private fun TextPageView(
     callbacks: SelectionCallbacks,
     onCopy: () -> Unit,
     onTranslate: () -> Unit,
-    onHighlight: () -> Unit,
     showCopied: Boolean,
     imageLoader: (String) -> ByteArray?,
     onTap: () -> Unit,
@@ -757,7 +740,6 @@ private fun TextPageView(
                 callbacks = callbacks,
                 onCopy = onCopy,
                 onTranslate = onTranslate,
-                onHighlight = onHighlight,
                 showCopied = showCopied,
                 imageLoader = imageLoader,
                 modifier = Modifier.padding(bottom = if (block is TextBlock.Paragraph) 10.dp else 12.dp),

@@ -43,7 +43,7 @@ nothing about your documents or reading is ever uploaded.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.4.0** (released 2026-12-27) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.4.0** (released 2026-12-28) · Requires Android 7.0 (API 24) or newer.
 
 > **The app updates itself.** From 1.3.0 on, READR checks GitHub Releases at
 > launch and offers one-tap updates in a Material 3 dialog — see
@@ -248,12 +248,12 @@ are welcome:
 2. Make your change with tests where practical (`app/src/test`).
 3. Run `./gradlew :app:testDebugUnitTest` and open a pull request.
 
-Good first issues: EPUB CSS-lite styling, PDF text extraction for
-selection, more paper themes, per-document reading statistics.
+Good first issues: EPUB CSS-lite styling, more paper themes,
+per-document reading statistics.
 
 ## Release history
 
-- **1.4.0** (2026-12-27) — text selection, copy & Google Translate.
+- **1.4.0** (2026-12-28) — text selection, copy & Google Translate.
   Character-level selection with drag handles in every format and both
   reading modes; a real PDF text layer (pdfbox-android) so selection
   follows glyphs instead of the whole-page image; a minimalist sage

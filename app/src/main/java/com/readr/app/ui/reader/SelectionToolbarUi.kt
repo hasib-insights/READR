@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Icon
@@ -45,15 +44,14 @@ internal val SelectionBarFg = Color(0xFFD8CFBC)
 internal val SelectionAccent = Color(0xFF9DBE8C)
 
 /**
- * The selection toolbar: Copy / Translate (+ Highlight for text documents),
- * small and dark with a sage accent. Shown near the selection, hidden as
- * soon as the selection clears.
+ * The selection toolbar: exactly Copy and Translate — small, dark, sage
+ * accent, nothing else. Shown near the selection, hidden as soon as the
+ * selection clears.
  */
 @Composable
 fun SelectionToolbar(
     onCopy: () -> Unit,
     onTranslate: () -> Unit,
-    onHighlight: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -70,10 +68,6 @@ fun SelectionToolbar(
             ToolbarAction(Icons.Filled.ContentCopy, "Copy", onCopy)
             ToolbarDivider()
             ToolbarAction(Icons.Filled.Translate, "Translate", onTranslate)
-            if (onHighlight != null) {
-                ToolbarDivider()
-                ToolbarAction(Icons.Filled.BookmarkBorder, "Highlight", onHighlight)
-            }
         }
     }
 }

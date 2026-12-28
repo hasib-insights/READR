@@ -14,10 +14,9 @@ Select, copy and translate while reading — with a real text layer in PDFs.
   produces words with their exact boxes, so selection follows the glyphs
   instead of grabbing the whole page as an image. Word boxes are hit-tested
   against the rendered page and stay accurate through the plane zoom.
-- **A minimalist selection toolbar** floats near the selection:
-  `[ Copy ]  [ Translate ]` (plus Highlight for text documents, preserving
-  the existing bookmark flow). It hides when the selection clears and shows
-  a quiet "Copied" pill after copying.
+- **A minimalist selection toolbar** floats near the selection — exactly
+  `[ Copy ]  [ Translate ]`, nothing else. It hides when the selection
+  clears and shows a quiet "Copied" pill after copying.
 - **Translate goes straight to Google Translate.** One tap on Translate
   hands only the selected text to the installed Google Translate app via
   the official `ACTION_TRANSLATE` intent (Android 13+; on older versions it

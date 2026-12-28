@@ -372,7 +372,6 @@ fun PdfContent(
             SelectionToolbar(
                 onCopy = ::copySelection,
                 onTranslate = ::translateSelection,
-                onHighlight = null,
                 modifier = Modifier
                     .onSizeChanged { toolbarSize.value = it }
                     .offset {
@@ -466,15 +465,17 @@ private fun Modifier.pdfPlaneGestures(
                 break
             }
             val pressed = event.changes.count { it.pressed }
-            if (!zoomed) {
-                // Nothing consumed while not zoomed: pager and column keep
-                // their native drag behavior below and past the slop.
-            } else {
+            if (pressed == 0) {
+                // Gesture over: leave the final up UNCONSUMED so tap and
+                // double-tap detectors still see it — a quick tap while
+                // zoomed must keep toggling the chrome and zooming back out.
+                break
+            }
+            if (zoomed) {
                 // Claim everything while zoomed so the column never scrolls,
                 // but still honour a still long-press for selection.
                 event.changes.forEach { it.consume() }
             }
-            if (pressed == 0) break
             if (pressed > 1) {
                 transforming = true
                 break

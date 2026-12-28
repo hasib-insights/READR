@@ -224,7 +224,12 @@ private class WordBoxStripper(private val pageNumber: Int) : PDFTextStripper() {
             val box = boxOf(t) ?: continue
             for (ch in t.unicode) {
                 if (ch.isWhitespace()) {
+                    // Whitespace can arrive as a real glyph (drawn or
+                    // zero-advance space) as well as through the stripper's
+                    // word-separator path below — keep it in the page text
+                    // either way, or word ranges lose their spaces.
                     endWord()
+                    text.append(ch)
                 } else {
                     val w = pending ?: PendingWord().also { pending = it }
                     if (w.sb.isEmpty()) w.start = text.length
@@ -267,13 +272,17 @@ private class WordBoxStripper(private val pageNumber: Int) : PDFTextStripper() {
         val w = pending ?: return
         pending = null
         if (w.sb.isEmpty()) return
+        // The word's glyphs land in the page text FIRST, so the recorded
+        // [start, end) range covers exactly the word — with the append after
+        // the word record, every end was captured before its own glyphs and
+        // multi-word ranges lost their final word.
+        text.append(w.sb)
         val rect = Rect(w.left, w.top, w.right, w.bottom)
         if (pendingLine == null) pendingLine = ArrayList()
         val line = lines.size
         val word = PdfWord(w.sb.toString(), w.start, text.length, rect, line)
         words += word
         pendingLine!! += word
-        text.append(w.sb)
     }
 
     /**
