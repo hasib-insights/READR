@@ -54,6 +54,13 @@ internal val SelectionAccent = Color(0xFF9DBE8C)
 internal val SelectionHandleAccent = Color(0xFF5B9BE8)
 
 /**
+ * Side of the invisible touch disc around each selection handle, in dp.
+ * The plane gesture handler uses half of it as the grab radius so a press
+ * anywhere on the disc belongs to the handle — never to a fresh long-press.
+ */
+internal const val SELECTION_HANDLE_TOUCH_DP = 44
+
+/**
  * The selection toolbar: exactly Copy and Translate — small, dark, sage
  * accent, nothing else. Shown near the selection, hidden as soon as the
  * selection clears. The toolbar owns every touch on its own body (padding,
@@ -140,7 +147,7 @@ fun SelectionHandle(
     onDragStarted: () -> Unit = {},
     onDragEnded: () -> Unit = {},
 ) {
-    val hitPx = with(LocalDensity.current) { 44.dp.toPx() }
+    val hitPx = with(LocalDensity.current) { SELECTION_HANDLE_TOUCH_DP.dp.toPx() }
     val anchorX = anchor.x
     val anchorY = anchor.y
     Box(

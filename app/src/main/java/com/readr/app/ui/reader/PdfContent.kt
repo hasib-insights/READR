@@ -32,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -92,6 +95,19 @@ internal const val PDF_DOUBLE_TAP_ZOOM = 2.4f
 internal const val PDF_RESET_EPSILON = 0.02f
 
 /**
+ * Touch forgiveness for PDF selection, scaled by the median word height of
+ * the page so it follows the real text size of every document:
+ *
+ *  - [WORD_TOUCH_TOLERANCE]: how far outside a word box a touch may land
+ *    and still select that word (a finger covering the glyph edge);
+ *  - [WORD_SNAP_DISTANCE_RATIO]: how far a missed touch may sit from a word
+ *    on the same line band and still snap to it. Anything farther — page
+ *    margins, paragraph gaps, inter-column space — selects nothing at all.
+ */
+internal const val WORD_TOUCH_TOLERANCE = 0.25f
+internal const val WORD_SNAP_DISTANCE_RATIO = 0.75f
+
+/**
  * A character selection on one PDF page, word-snapped: the text layer gives
  * words with boxes, so selection always covers whole words and highlights
  * follow the real glyphs.
@@ -118,6 +134,14 @@ private interface PdfSelectionDriver {
 
     /** Handle adjustment: page-local pixel point, [isStart] = leading edge. */
     fun onEdge(pageText: PdfPageText, isStart: Boolean, pagePoint: Offset)
+
+    /**
+     * True when [planePos] lands inside one of the current selection's
+     * handle touch discs. The plane handler hands such gestures over to the
+     * handle untouched — at any zoom level — so grabbing a handle never
+     * restarts a selection and is never swallowed by the zoom claim.
+     */
+    fun isOnHandle(planePos: Offset): Boolean
 
     /** Drop the selection. */
     fun clear()
@@ -199,24 +223,84 @@ fun PdfContent(
             }
         }
 
-        fun pageUnder(planePos: Offset): Int = when (mode) {
-            ReadingMode.HORIZONTAL -> pagerState.currentPage
-            else -> listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { planePos.y >= it.offset && planePos.y <= it.offset + it.size }
-                ?.index ?: -1
+        // ---- measured page geometry: the one source of truth ------------
+        //
+        // Every rendered page reports its own layout coordinates; the slot
+        // rect it occupies in plane pixels and the fit-width geometry built
+        // from it drive ALL selection math — touches, highlights, handles
+        // and toolbar anchors. Because the geometry is measured from what
+        // was actually laid out, it always agrees with the drawn bitmap:
+        // page size differences, the column's content padding, page spacing
+        // and pager offsets are all already inside these coordinates.
+        val pageCoords = remember { mutableStateMapOf<Int, LayoutCoordinates>() }
+        var planeCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+        /** Slot rect of [page] in plane layout pixels, or null before first layout. */
+        fun slotOf(page: Int): Rect? {
+            val pageC = pageCoords[page] ?: return null
+            val plane = planeCoords ?: return null
+            if (!plane.isAttached || !pageC.isAttached) return null
+            return runCatching {
+                val topLeft = plane.localPositionOf(pageC, Offset.Zero)
+                Rect(
+                    topLeft,
+                    Offset(topLeft.x + pageC.size.width, topLeft.y + pageC.size.height),
+                )
+            }.getOrNull()
         }
 
-        fun pageOrigin(page: Int): Float = when (mode) {
-            ReadingMode.HORIZONTAL -> 0f
-            else -> listState.layoutInfo.visibleItemsInfo
-                .firstOrNull { it.index == page }?.offset?.toFloat() ?: 0f
+        /**
+         * Drawn geometry of [page]: scale and vertical centring exactly as
+         * ContentScale.FillWidth draws the bitmap inside the slot. The
+         * bitmap's own pixel width ([targetWidth]) must NEVER be used here —
+         * it is a render-resolution detail, not an on-screen size, and
+         * mapping touches with it is what misaligned selection.
+         */
+        fun geometryOf(page: Int): PdfPageGeometry? {
+            val slot = slotOf(page) ?: return null
+            val size = runCatching { content.reader.pageSize(page) }.getOrNull() ?: return null
+            if (size.first <= 0 || size.second <= 0) return null
+            return PdfPageGeometry.fitWidth(
+                size.first.toFloat(), size.second.toFloat(),
+                slot.width, slot.height,
+            )
         }
 
-        fun scaleOf(page: Int): Float =
-            targetWidth / content.reader.pageSize(page).first.toFloat()
+        /** Slot-local point -> plane point. */
+        fun planePoint(page: Int, slotPt: Offset): Offset {
+            val slot = slotOf(page) ?: return slotPt
+            return Offset(slot.left + slotPt.x, slot.top + slotPt.y)
+        }
 
+        /** The page whose measured slot contains the point; state fallback pre-layout. */
+        fun pageUnder(planePos: Offset): Int =
+            pageCoords.keys.firstOrNull { slotOf(it)?.contains(planePos) == true }
+                ?: when (mode) {
+                    ReadingMode.HORIZONTAL -> pagerState.currentPage
+                    else -> listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull { planePos.y >= it.offset && planePos.y <= it.offset + it.size }
+                        ?.index ?: -1
+                }
+
+        val handleDiscPx = with(LocalDensity.current) {
+            (SELECTION_HANDLE_TOUCH_DP / 2f).dp.toPx()
+        }
         val driver = remember(content, mode, targetWidth) {
             object : PdfSelectionDriver {
+
+                /**
+                 * Word hit-test with forgiveness that follows the page's own
+                 * text size: direct box hit (with a small glyph-edge
+                 * tolerance) first, then a bounded snap on the same line
+                 * band. Blank space beyond those limits returns -1.
+                 */
+                fun hitWord(pt: PdfPageText, x: Float, y: Float): Int {
+                    val h = pt.medianWordHeight
+                    return pt.wordAt(x, y, h * WORD_TOUCH_TOLERANCE)
+                        .takeIf { it >= 0 }
+                        ?: pt.nearestWordNear(x, y, h * WORD_SNAP_DISTANCE_RATIO)
+                }
+
                 override fun onLongPress(planePos: Offset): Boolean {
                     val page = pageUnder(planePos)
                     if (page < 0) return false
@@ -231,12 +315,11 @@ fun PdfContent(
                         ocrHint = true
                         return false
                     }
-                    val local = Offset(planePos.x, planePos.y - pageOrigin(page))
-                    val scale = scaleOf(page)
-                    val x = local.x / scale
-                    val y = local.y / scale
-                    val w = pt.wordAt(x, y).takeIf { it >= 0 } ?: pt.nearestWord(x, y)
-                    if (w < 0) return false
+                    val slot = slotOf(page) ?: return false
+                    val geom = geometryOf(page) ?: return false
+                    val pagePt = geom.toPage(Offset(planePos.x - slot.left, planePos.y - slot.top))
+                    val w = hitWord(pt, pagePt.x, pagePt.y)
+                    if (w < 0) return false // margin or blank area: nothing to select
                     selection.value = PdfSelection(pt, w, w)
                     return true
                 }
@@ -244,12 +327,13 @@ fun PdfContent(
                 override fun onExtend(planePos: Offset) {
                     val sel = selection.value ?: return
                     val page = sel.pageText.page
-                    val local = Offset(planePos.x, planePos.y - pageOrigin(page))
-                    val scale = scaleOf(page)
-                    val x = local.x / scale
-                    val y = local.y / scale
-                    val w = sel.pageText.wordAt(x, y).takeIf { it >= 0 }
-                        ?: sel.pageText.nearestWord(x, y)
+                    val slot = slotOf(page) ?: return
+                    val geom = geometryOf(page) ?: return
+                    val pagePt = geom.toPage(Offset(planePos.x - slot.left, planePos.y - slot.top))
+                    val w = hitWord(sel.pageText, pagePt.x, pagePt.y)
+                    // Over a margin, a gap or past the page edge: keep the
+                    // selection exactly where it is instead of jumping to a
+                    // far-away word.
                     if (w < 0) return
                     // The anchor is where the long-press landed; drag grows or
                     // shrinks the range from there.
@@ -259,17 +343,28 @@ fun PdfContent(
 
                 override fun onEdge(pageText: PdfPageText, isStart: Boolean, pagePoint: Offset) {
                     val sel = selection.value ?: return
-                    val scale = scaleOf(pageText.page)
-                    val x = pagePoint.x / scale
-                    val y = pagePoint.y / scale
-                    val w = pageText.wordAt(x, y).takeIf { it >= 0 }
-                        ?: pageText.nearestWord(x, y)
+                    val geom = geometryOf(pageText.page) ?: return
+                    val pagePt = geom.toPage(pagePoint)
+                    val w = hitWord(pageText, pagePt.x, pagePt.y)
+                    // Handles must never fling the selection across blank
+                    // space: a drag that ends on nothing changes nothing.
                     if (w < 0) return
                     selection.value = if (isStart) {
                         PdfSelection(pageText, minOf(w, sel.lastWord), sel.lastWord)
                     } else {
                         PdfSelection(pageText, sel.firstWord, maxOf(w, sel.firstWord))
                     }
+                }
+
+                override fun isOnHandle(planePos: Offset): Boolean {
+                    val sel = selection.value ?: return false
+                    val page = sel.pageText.page
+                    val geom = geometryOf(page) ?: return false
+                    val slot = slotOf(page) ?: return false
+                    val start = planePoint(page, sel.startAnchorSlot(geom))
+                    val end = planePoint(page, sel.endAnchorSlot(geom))
+                    return planePos.isWithinDisc(start, handleDiscPx) ||
+                        planePos.isWithinDisc(end, handleDiscPx)
                 }
 
                 override fun clear() {
@@ -305,6 +400,7 @@ fun PdfContent(
         Box(
             Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { planeCoords = it }
                 .graphicsLayer {
                     scaleX = zoom.value
                     scaleY = zoom.value
@@ -331,6 +427,10 @@ fun PdfContent(
                         onEdgeAdjust = { isStart, point ->
                             selection.value?.let { driver.onEdge(it.pageText, isStart, point) }
                         },
+                        onCoords = { coords ->
+                            if (coords == null) pageCoords.remove(page) else pageCoords[page] = coords
+                        },
+                        planeCoords = { planeCoords },
                     )
                 }
             } else {
@@ -355,6 +455,10 @@ fun PdfContent(
                             onEdgeAdjust = { isStart, point ->
                                 selection.value?.let { driver.onEdge(it.pageText, isStart, point) }
                             },
+                            onCoords = { coords ->
+                                if (coords == null) pageCoords.remove(page) else pageCoords[page] = coords
+                            },
+                            planeCoords = { planeCoords },
                         )
                     }
                 }
@@ -376,26 +480,33 @@ fun PdfContent(
                     .onSizeChanged { toolbarSize.value = it }
                     .offset {
                         val page = sel.pageText.page
-                        val scale = scaleOf(page)
-                        val origin = pageOrigin(page)
-                        val (b0, b1) = sel.pageText.endBoxes(sel.firstWord, sel.lastWord)
-                        val centre = Offset(viewportWpx / 2f, viewportHpx / 2f)
-                        fun toScreen(pagePoint: Offset): Offset {
-                            val plane = Offset(pagePoint.x * scale, pagePoint.y * scale + origin)
-                            return Offset(
-                                pan.value.x + centre.x + zoom.value * (plane.x - centre.x),
-                                pan.value.y + centre.y + zoom.value * (plane.y - centre.y),
+                        val slot = slotOf(page)
+                        val geom = geometryOf(page)
+                        if (slot == null || geom == null) {
+                            IntOffset.Zero
+                        } else {
+                            val centre = Offset(viewportWpx / 2f, viewportHpx / 2f)
+                            fun toScreen(pagePoint: Offset): Offset {
+                                val plane = planePoint(
+                                    page,
+                                    geom.toSlot(pagePoint),
+                                )
+                                return Offset(
+                                    pan.value.x + centre.x + zoom.value * (plane.x - centre.x),
+                                    pan.value.y + centre.y + zoom.value * (plane.y - centre.y),
+                                )
+                            }
+                            val (b0, b1) = sel.pageText.endBoxes(sel.firstWord, sel.lastWord)
+                            val topAnchor = toScreen(Offset(b0.left, b0.top))
+                            val bottomAnchor = toScreen(Offset(b1.right, b1.bottom))
+                            val aboveY = topAnchor.y - toolbarSize.value.height - margin
+                            val y = if (aboveY >= margin) aboveY else bottomAnchor.y + margin
+                            val x = topAnchor.x.coerceIn(
+                                margin,
+                                (viewportWpx - toolbarSize.value.width - margin).coerceAtLeast(margin),
                             )
+                            IntOffset(x.roundToInt(), y.roundToInt())
                         }
-                        val topAnchor = toScreen(Offset(b0.left, b0.top))
-                        val bottomAnchor = toScreen(Offset(b1.right, b1.bottom))
-                        val aboveY = topAnchor.y - toolbarSize.value.height - margin
-                        val y = if (aboveY >= margin) aboveY else bottomAnchor.y + margin
-                        val x = topAnchor.x.coerceIn(
-                            margin,
-                            (viewportWpx - toolbarSize.value.width - margin).coerceAtLeast(margin),
-                        )
-                        IntOffset(x.roundToInt(), y.roundToInt())
                     },
             )
             CopiedPill(
@@ -403,17 +514,21 @@ fun PdfContent(
                 modifier = Modifier
                     .offset {
                         val page = sel.pageText.page
-                        val scale = scaleOf(page)
-                        val origin = pageOrigin(page)
-                        val (b0, b1) = sel.pageText.endBoxes(sel.firstWord, sel.lastWord)
-                        val centre = Offset(viewportWpx / 2f, viewportHpx / 2f)
-                        val plane = Offset(b1.right * scale, b1.bottom * scale + origin)
-                        val sx = pan.value.x + centre.x + zoom.value * (plane.x - centre.x)
-                        val sy = pan.value.y + centre.y + zoom.value * (plane.y - centre.y)
-                        IntOffset(
-                            sx.roundToInt().coerceIn(0, (viewportWpx - 120.dp.roundToPx()).coerceAtLeast(0)),
-                            (sy + 12.dp.roundToPx()).roundToInt(),
-                        )
+                        val slot = slotOf(page)
+                        val geom = geometryOf(page)
+                        if (slot == null || geom == null) {
+                            IntOffset.Zero
+                        } else {
+                            val centre = Offset(viewportWpx / 2f, viewportHpx / 2f)
+                            val (b0, b1) = sel.pageText.endBoxes(sel.firstWord, sel.lastWord)
+                            val plane = planePoint(page, geom.toSlot(Offset(b1.right, b1.bottom)))
+                            val sx = pan.value.x + centre.x + zoom.value * (plane.x - centre.x)
+                            val sy = pan.value.y + centre.y + zoom.value * (plane.y - centre.y)
+                            IntOffset(
+                                sx.roundToInt().coerceIn(0, (viewportWpx - 120.dp.roundToPx()).coerceAtLeast(0)),
+                                (sy + 12.dp.roundToPx()).roundToInt(),
+                            )
+                        }
                     },
             )
         }
@@ -446,6 +561,14 @@ private fun Modifier.pdfPlaneGestures(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val downPos = down.position
+
+        // A press on a selection handle belongs to the handle: hand it over
+        // untouched and opt out of this gesture entirely. Without this, the
+        // zoom claim below (this Initial pass runs before the handle's Main
+        // pass) would swallow handle drags while zoomed, and a still finger
+        // on a handle would fire a fresh long-press under it.
+        if (driver?.isOnHandle(downPos) == true) return@awaitEachGesture
+
         val slop = viewConfiguration.touchSlop
         val zoomed = zoom.value > PDF_MIN_ZOOM + PDF_RESET_EPSILON
         var transforming = zoomed
@@ -577,10 +700,15 @@ private fun Modifier.pdfTapGesture(
 
 /**
  * A single rendered PDF page: bitmap loading, failure and loading UI, plus
- * the selection overlay — translucent sage highlight boxes drawn over the
- * bitmap (as every PDF reader does) and the two sage handles for fine
+ * the selection overlay — translucent light-blue highlight boxes drawn over
+ * the bitmap (as every PDF reader does) and the two handles for fine
  * adjustment. No transform and no pan/zoom gestures here: the document plane
  * above owns them.
+ *
+ * The view measures its own slot and reports its layout coordinates up to
+ * [PdfContent]; the shared [PdfPageGeometry] built from that measurement is
+ * what keeps every highlight box and handle tip exactly on the glyphs the
+ * text layer describes — at any page size, centring, padding or zoom.
  */
 @Composable
 private fun PdfPageView(
@@ -591,15 +719,22 @@ private fun PdfPageView(
     aspect: Float? = null,
     selection: PdfSelection? = null,
     onEdgeAdjust: ((Boolean, Offset) -> Unit)? = null,
+    onCoords: (LayoutCoordinates?) -> Unit = {},
+    planeCoords: () -> LayoutCoordinates? = { null },
 ) {
     var bitmap by remember(page, targetWidth) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(page) { mutableStateOf(false) }
+    var slotSize by remember(page) { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(page, targetWidth) {
         bitmap = withContext(Dispatchers.IO) {
             runCatching { reader.renderPage(page, targetWidth) }.getOrNull()
         }
         if (bitmap == null) failed = true
+    }
+
+    DisposableEffect(page) {
+        onDispose { onCoords(null) }
     }
 
     // Horizontal mode: the page owns the viewport. Vertical mode: the page is
@@ -612,7 +747,12 @@ private fun PdfPageView(
             .aspectRatio(aspect)
     }
 
-    Box(base) {
+    Box(
+        Modifier
+            .onSizeChanged { slotSize = it }
+            .onGloballyPositioned { onCoords(it) }
+            .then(base),
+    ) {
         val bmp = bitmap
         when {
             bmp != null -> Image(
@@ -638,48 +778,68 @@ private fun PdfPageView(
 
         val sel = selection
         if (sel != null && sel.pageText.hasText) {
-            val scale = targetWidth / reader.pageSize(page).first.toFloat()
-            val rects = remember(sel, scale) {
-                sel.pageText.lineRects(sel.firstWord, sel.lastWord).map {
-                    Rect(it.left * scale, it.top * scale, it.right * scale, it.bottom * scale)
+            // The drawn geometry of this page inside the slot: scale and
+            // vertical centring exactly as ContentScale.FillWidth draws the
+            // bitmap. Highlights and handles are placed through it, so they
+            // sit on the real glyphs — never on bitmap-pixel guesses.
+            val geometry = remember(slotSize, page) {
+                val size = runCatching { reader.pageSize(page) }.getOrNull()
+                if (slotSize == IntSize.Zero || size == null || size.first <= 0 || size.second <= 0) {
+                    null
+                } else {
+                    PdfPageGeometry.fitWidth(
+                        size.first.toFloat(), size.second.toFloat(),
+                        slotSize.width.toFloat(), slotSize.height.toFloat(),
+                    )
                 }
             }
-            val (b0, b1) = remember(sel, scale) { sel.pageText.endBoxes(sel.firstWord, sel.lastWord) }
-            Canvas(Modifier.matchParentSize()) {
-                for (rect in rects) {
-                    drawRect(SelectionHighlight, topLeft = rect.topLeft, size = rect.size)
+            if (geometry != null) {
+                val rects = remember(sel, geometry) {
+                    sel.pageText.lineRects(sel.firstWord, sel.lastWord).map {
+                        geometry.toSlotRect(it)
+                    }
                 }
+                Canvas(Modifier.matchParentSize()) {
+                    for (rect in rects) {
+                        drawRect(SelectionHighlight, topLeft = rect.topLeft, size = rect.size)
+                    }
+                }
+                var edgeBase by remember(sel) { mutableStateOf<Offset?>(null) }
+                var edgeAccumulated by remember(sel) { mutableStateOf(Offset.Zero) }
+                val (b0, b1) = remember(sel) { sel.pageText.endBoxes(sel.firstWord, sel.lastWord) }
+                val startAnchor = geometry.toSlot(sel.startAnchorPagePoint())
+                val endAnchor = geometry.toSlot(sel.endAnchorPagePoint())
+                val startBase = geometry.toSlot(Offset(b0.left, (b0.top + b0.bottom) / 2f))
+                val endBase = geometry.toSlot(Offset(b1.right, (b1.top + b1.bottom) / 2f))
+                SelectionHandle(
+                    anchor = startAnchor,
+                    isStart = true,
+                    onDragStarted = {
+                        edgeBase = startBase
+                        edgeAccumulated = Offset.Zero
+                    },
+                    onDrag = { delta ->
+                        val basePos = edgeBase ?: return@SelectionHandle
+                        edgeAccumulated += delta
+                        onEdgeAdjust?.invoke(true, basePos + edgeAccumulated)
+                    },
+                    onDragEnded = { edgeBase = null },
+                )
+                SelectionHandle(
+                    anchor = endAnchor,
+                    isStart = false,
+                    onDragStarted = {
+                        edgeBase = endBase
+                        edgeAccumulated = Offset.Zero
+                    },
+                    onDrag = { delta ->
+                        val basePos = edgeBase ?: return@SelectionHandle
+                        edgeAccumulated += delta
+                        onEdgeAdjust?.invoke(false, basePos + edgeAccumulated)
+                    },
+                    onDragEnded = { edgeBase = null },
+                )
             }
-            var edgeBase by remember(sel) { mutableStateOf<Offset?>(null) }
-            var edgeAccumulated by remember(sel) { mutableStateOf(Offset.Zero) }
-            SelectionHandle(
-                anchor = Offset(b0.left * scale, b0.top * scale),
-                isStart = true,
-                onDragStarted = {
-                    edgeBase = Offset(b0.left * scale, (b0.top + b0.bottom) / 2f * scale)
-                    edgeAccumulated = Offset.Zero
-                },
-                onDrag = { delta ->
-                    val basePos = edgeBase ?: return@SelectionHandle
-                    edgeAccumulated += delta
-                    onEdgeAdjust?.invoke(true, basePos + edgeAccumulated)
-                },
-                onDragEnded = { edgeBase = null },
-            )
-            SelectionHandle(
-                anchor = Offset(b1.right * scale, b1.top * scale),
-                isStart = false,
-                onDragStarted = {
-                    edgeBase = Offset(b1.right * scale, (b1.top + b1.bottom) / 2f * scale)
-                    edgeAccumulated = Offset.Zero
-                },
-                onDrag = { delta ->
-                    val basePos = edgeBase ?: return@SelectionHandle
-                    edgeAccumulated += delta
-                    onEdgeAdjust?.invoke(false, basePos + edgeAccumulated)
-                },
-                onDragEnded = { edgeBase = null },
-            )
         }
     }
 }

@@ -46,29 +46,60 @@ class PdfPageText(
 ) {
     val hasText: Boolean get() = words.isNotEmpty()
 
-    /** Index of the word whose box contains the point (page points), or -1. */
-    fun wordAt(x: Float, y: Float): Int =
+    /**
+     * Median word height in page points — the yardstick that keeps touch
+     * forgiveness proportional to the real text size on every document.
+     */
+    val medianWordHeight: Float by lazy {
+        if (words.isEmpty()) 0f
+        else words.map { it.rect.height }.sorted()[words.size / 2].coerceAtLeast(1f)
+    }
+
+    /**
+     * Index of the word whose box contains the point (page points), or -1.
+     * [tolerance] widens every box by that many points on each side, so a
+     * finger that grazes a glyph edge still lands on the word — while a
+     * finger outside all boxes (margin, paragraph gap, page edge) misses.
+     */
+    fun wordAt(x: Float, y: Float, tolerance: Float = 0f): Int =
         words.indexOfFirst {
-            x >= it.rect.left && x <= it.rect.right && y >= it.rect.top && y <= it.rect.bottom
+            x >= it.rect.left - tolerance && x <= it.rect.right + tolerance &&
+                y >= it.rect.top - tolerance && y <= it.rect.bottom + tolerance
         }.takeIf { it >= 0 } ?: -1
 
     /**
-     * Nearest word for a drag that has moved off the glyphs: words on the
-     * line band around [y] win, otherwise the globally closest box.
+     * Nearest word for a drag that has slipped off the glyphs — with hard
+     * limits so blank space can never produce a selection:
+     *
+     *  - only words on the line BAND around [y] are considered (within half
+     *    a word height above or below the point). A margin, a paragraph gap
+     *    or the page edge has no band, so it hits no word;
+     *  - the winner must be within [maxSnap] points of the point (distance
+     *    to the word box, 0 when inside it), so a touch in the middle of a
+     *    wide inter-word or inter-column gap snaps to nothing.
+     *
+     * Returns -1 when no word qualifies — callers keep the current
+     * selection instead of jumping somewhere random.
      */
-    fun nearestWord(x: Float, y: Float): Int {
+    fun nearestWordNear(x: Float, y: Float, maxSnap: Float): Int {
         if (words.isEmpty()) return -1
-        val band = words.indices.filter {
-            val r = words[it].rect
-            y >= r.top - r.height / 2f && y <= r.bottom + r.height / 2f
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (i in words.indices) {
+            val r = words[i].rect
+            val bandHalf = r.height / 2f
+            if (y < r.top - bandHalf || y > r.bottom + bandHalf) continue
+            val dx = when {
+                x < r.left -> r.left - x
+                x > r.right -> x - r.right
+                else -> 0f
+            }
+            if (dx < bestDist) {
+                bestDist = dx
+                best = i
+            }
         }
-        val candidates = band.ifEmpty { words.indices.toList() }
-        return candidates.minByOrNull {
-            val r = words[it].rect
-            val dx = x - (r.left + r.right) / 2f
-            val dy = y - (r.top + r.bottom) / 2f
-            dx * dx + dy * dy
-        } ?: -1
+        return if (bestDist <= maxSnap) best else -1
     }
 
     /** Character range covering the word index range [first]..[last]. */

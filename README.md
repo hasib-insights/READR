@@ -43,16 +43,17 @@ nothing about your documents or reading is ever uploaded.
 
 [View all releases](https://github.com/hasib-insights/READR/releases/latest)
 
-Current version: **1.4.0** (released 2026-12-28) · Requires Android 7.0 (API 24) or newer.
+Current version: **1.4.1** (selection-alignment build 1.4.1.1, released 2027-01-01) · Requires Android 7.0 (API 24) or newer.
 
 > **The app updates itself.** From 1.3.0 on, READR checks GitHub Releases at
 > launch and offers one-tap updates in a Material 3 dialog — see
-> [In-app updates](#in-app-updates). One caveat: releases up to **1.3.1**
-> were each built with a temporary per-run signing key, so Android refuses
-> to install a newer release over them — moving from 1.3.1 (or older) to
-> **1.4.0** needs a one-time uninstall first. Once the repository's
-> release-keystore secrets are configured (see the signing setup packaged
-> with 1.4.0), every later version updates in place normally.
+> [In-app updates](#in-app-updates). One caveat: **every release published
+> so far** (through 1.4.1.1) was built with a temporary per-run signing
+> key, so Android refuses to install a newer release over an older one —
+> each update needs a one-time uninstall first (which resets the local
+> bookshelf). Once the repository's release-keystore secrets are configured
+> (see the signing setup packaged with 1.4.0), every later version updates
+> in place normally.
 
 ## Main features
 
@@ -166,7 +167,8 @@ Everything is local besides the update check itself: bookshelf, reading
 positions, bookmarks and preferences are ordinary app data and are
 preserved by every update (same applicationId, same signing key — releases
 share one signing key once the repository's release-keystore secrets are
-configured; see the note at the top of this file).
+configured; until then every release is signed with a fresh ephemeral key
+and needs the one-time uninstall described at the top of this file).
 
 ## Publishing a release (for maintainers)
 

@@ -1,3 +1,64 @@
+# READR 1.4.1.1 — selection that lands exactly where you touch
+
+The 1.4.1 selection work made selection stable; this build makes it exact.
+Touching a word now selects **that** word, on every page, at every zoom
+level.
+
+## What's fixed
+
+- **Selection alignment was mapped through the wrong scale.** Selection
+  coordinates were converted with the page *bitmap's* pixel width instead
+  of the width the page is actually drawn at on screen — a factor of ~1.5×
+  on most phones — so a long-press landed on a nearby word and highlight
+  boxes drew oversized and shifted off the glyphs. Touches, highlights,
+  handles and the Copy/Translate toolbar now all share one measured
+  geometry of the drawn page (fit-width scale plus vertical centring,
+  exactly how the bitmap is painted), so everything agrees with the text
+  on screen, pixel for pixel, in both horizontal and vertical reading
+  modes.
+- **Empty spaces can no longer be selected.** When a long-press missed
+  every word box, the hit-test snapped to the closest word *anywhere* on
+  the page — margins, paragraph gaps and blank regions could select a
+  random distant word. Word snapping is now strictly bounded: only words
+  on the same line band, within a small distance that follows the page's
+  real text size, can be picked. Anything farther — page margins, gaps,
+  column gutters, the page edge — selects nothing at all.
+- **Drags over blank space hold their position.** Extending a selection or
+  dragging a handle across a margin or gap keeps the selection exactly
+  where it was instead of flinging it to a far-away word.
+- **Handles work while zoomed.** The zoom claim used to swallow handle
+  drags at magnification, and a still finger resting on a handle fired a
+  fresh long-press under it. A press on a handle's 44 dp touch disc now
+  belongs to the handle at any zoom level.
+- **Highlights stay on the characters.** Highlight rectangles are drawn
+  from the selected words' own boxes through the same geometry — they
+  cover only the selected words (never the whole line), track multi-line
+  selections, and keep their alignment while scrolling and zooming.
+  Tapping blank space still clears the selection, as before.
+
+## For testers
+
+Expected result of every selection test: the highlight follows the actual
+text precisely, and empty spaces never become highlighted as if they
+contained text. Single words, mid-sentence runs, multi-line ranges,
+paragraph boundaries, touches on blank space and margins, handle drags in
+both directions, and selection after scrolling and zooming are covered by
+the selection test suites (79 unit tests, all passing).
+
+## Notes
+
+- This is build **10** on the 1.4.1 version line (`versionName` 1.4.1):
+  the selection-engine fix rides on the same 1.4.1 feature set. No new
+  permissions, no new dependencies, no UI redesign — the app, its icon
+  and all reading themes are unchanged.
+- Signing: like every release before it, this APK is signed with the CI's
+  ephemeral per-run keystore, so Android refuses to install it over an
+  existing READR — uninstall first (this wipes the local bookshelf; move
+  documents you care about out or re-import them after). Permanent fix:
+  configure the release-keystore secrets described in the README, which
+  also stops Play Protect from seeing a brand-new unknown publisher with
+  every release.
+
 # READR 1.4.1 — smoother, stable text selection
 
 Selecting text now feels the way it should: press, adjust, lift — and the
