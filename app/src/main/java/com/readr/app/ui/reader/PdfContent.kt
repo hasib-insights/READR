@@ -232,10 +232,39 @@ fun PdfContent(
         // was actually laid out, it always agrees with the drawn bitmap:
         // page size differences, the column's content padding, page spacing
         // and pager offsets are all already inside these coordinates.
+        //
+        // THE SPACE CONTRACT (what fixed selection after zooming):
+        //
+        // Everything here lives in PLANE LAYOUT space — the coordinate
+        // space inside the plane's graphicsLayer, unzoomed and unpanned.
+        // Both sides of the mapping must be in this space:
+        //
+        //  - the gesture handlers receive positions here, because Compose
+        //    hit-testing inverse-maps pointer positions through every
+        //    graphicsLayer between the screen and the node (NodeCoordinator
+        //    .hitTestChild -> fromParentPosition -> layer.mapOffset
+        //    inverse), and the handlers sit INSIDE the plane's layer;
+        //
+        //  - slotOf() must therefore also stay inside the layer: the
+        //    plane's coordinates are captured by an onGloballyPositioned
+        //    placed AFTER .graphicsLayer in the modifier chain, so
+        //    localPositionOf(page) crosses no layer and returns pure
+        //    layout offsets. Capturing them OUTSIDE the layer instead made
+        //    slot rects carry the live zoom and pan — at zoom 1 the two
+        //    spaces coincided and selection looked right, but the moment
+        //    the user zoomed or panned, touches and slots disagreed and
+        //    every word hit-test, handle grab and toolbar anchor was
+        //    mapped with the wrong transform.
         val pageCoords = remember { mutableStateMapOf<Int, LayoutCoordinates>() }
         var planeCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-        /** Slot rect of [page] in plane layout pixels, or null before first layout. */
+        /**
+         * Slot rect of [page] in plane LAYOUT pixels (unzoomed, unpanned —
+         * see the space contract above), or null before first layout. The
+         * zoom transform must never appear in this rect: it is re-applied
+         * exactly once, when anchors go to the screen via [PdfZoomMath]
+         * .planeToViewport, and never by the geometry itself.
+         */
         fun slotOf(page: Int): Rect? {
             val pageC = pageCoords[page] ?: return null
             val plane = planeCoords ?: return null
@@ -251,10 +280,12 @@ fun PdfContent(
 
         /**
          * Drawn geometry of [page]: scale and vertical centring exactly as
-         * ContentScale.FillWidth draws the bitmap inside the slot. The
-         * bitmap's own pixel width ([targetWidth]) must NEVER be used here —
-         * it is a render-resolution detail, not an on-screen size, and
-         * mapping touches with it is what misaligned selection.
+         * ContentScale.FillWidth draws the bitmap inside the slot. Built
+         * from the LAYOUT slot, so it is identical at every zoom level —
+         * zooming scales the layer, never the layout. The bitmap's own
+         * pixel width ([targetWidth]) must NEVER be used here — it is a
+         * render-resolution detail, not an on-screen size, and mapping
+         * touches with it is what misaligned selection.
          */
         fun geometryOf(page: Int): PdfPageGeometry? {
             val slot = slotOf(page) ?: return null
@@ -363,8 +394,15 @@ fun PdfContent(
                     val slot = slotOf(page) ?: return false
                     val start = planePoint(page, sel.startAnchorSlot(geom))
                     val end = planePoint(page, sel.endAnchorSlot(geom))
-                    return planePos.isWithinDisc(start, handleDiscPx) ||
-                        planePos.isWithinDisc(end, handleDiscPx)
+                    // The touch disc is defined in SCREEN pixels: divide it
+                    // out so the 44 dp grab target stays 44 dp ON SCREEN at
+                    // every zoom level. In layout space an uncorrected disc
+                    // grows with the zoom — a handle grabbed while zoomed in
+                    // would swallow long-presses meant to start a fresh
+                    // selection on the text around it.
+                    val grabRadius = handleDiscPx / zoom.value.coerceAtLeast(PDF_MIN_ZOOM)
+                    return planePos.isWithinDisc(start, grabRadius) ||
+                        planePos.isWithinDisc(end, grabRadius)
                 }
 
                 override fun clear() {
@@ -397,16 +435,22 @@ fun PdfContent(
         // AND the column alike. Layout is never touched — the transform is
         // purely visual (applied after layout), so the reading position,
         // page order and page slots survive zooming untouched.
+        //
+        // Modifier ORDER is part of the selection contract: the plane's
+        // coordinates are captured AFTER .graphicsLayer so they describe the
+        // space INSIDE the zoom layer — the same space the gesture handlers
+        // below receive their pointer positions in. See the space contract
+        // comment above the measured-geometry section.
         Box(
             Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { planeCoords = it }
                 .graphicsLayer {
                     scaleX = zoom.value
                     scaleY = zoom.value
                     translationX = pan.value.x
                     translationY = pan.value.y
                 }
+                .onGloballyPositioned { planeCoords = it }
                 .pdfPlaneGestures(zoom, pan, driver)
                 .pdfTapGesture(zoom, pan, selection, onTap),
         ) {
@@ -485,17 +529,16 @@ fun PdfContent(
                         if (slot == null || geom == null) {
                             IntOffset.Zero
                         } else {
-                            val centre = Offset(viewportWpx / 2f, viewportHpx / 2f)
-                            fun toScreen(pagePoint: Offset): Offset {
-                                val plane = planePoint(
-                                    page,
-                                    geom.toSlot(pagePoint),
+                            // Plane layout point -> screen point through the
+                            // plane transform, via the shared, unit-tested
+                            // zoom math — never an ad-hoc copy of it.
+                            fun toScreen(pagePoint: Offset): Offset =
+                                PdfZoomMath.planeToViewport(
+                                    planePoint(page, geom.toSlot(pagePoint)),
+                                    zoom.value,
+                                    pan.value,
+                                    IntSize(viewportWpx, viewportHpx),
                                 )
-                                return Offset(
-                                    pan.value.x + centre.x + zoom.value * (plane.x - centre.x),
-                                    pan.value.y + centre.y + zoom.value * (plane.y - centre.y),
-                                )
-                            }
                             val (b0, b1) = sel.pageText.endBoxes(sel.firstWord, sel.lastWord)
                             val topAnchor = toScreen(Offset(b0.left, b0.top))
                             val bottomAnchor = toScreen(Offset(b1.right, b1.bottom))
@@ -519,14 +562,16 @@ fun PdfContent(
                         if (slot == null || geom == null) {
                             IntOffset.Zero
                         } else {
-                            val centre = Offset(viewportWpx / 2f, viewportHpx / 2f)
                             val (b0, b1) = sel.pageText.endBoxes(sel.firstWord, sel.lastWord)
-                            val plane = planePoint(page, geom.toSlot(Offset(b1.right, b1.bottom)))
-                            val sx = pan.value.x + centre.x + zoom.value * (plane.x - centre.x)
-                            val sy = pan.value.y + centre.y + zoom.value * (plane.y - centre.y)
+                            val screen = PdfZoomMath.planeToViewport(
+                                planePoint(page, geom.toSlot(Offset(b1.right, b1.bottom))),
+                                zoom.value,
+                                pan.value,
+                                IntSize(viewportWpx, viewportHpx),
+                            )
                             IntOffset(
-                                sx.roundToInt().coerceIn(0, (viewportWpx - 120.dp.roundToPx()).coerceAtLeast(0)),
-                                (sy + 12.dp.roundToPx()).roundToInt(),
+                                screen.x.roundToInt().coerceIn(0, (viewportWpx - 120.dp.roundToPx()).coerceAtLeast(0)),
+                                (screen.y + 12.dp.roundToPx()).roundToInt(),
                             )
                         }
                     },

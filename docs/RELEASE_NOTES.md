@@ -1,3 +1,54 @@
+# READR 1.4.1.2 — text selection that survives zooming
+
+Selection was exact at the default zoom; zoom in or out, and it stopped
+working. This build fixes the coordinate engine underneath, so selection is
+exact at **every** zoom level and after any amount of panning.
+
+## What was wrong
+
+The PDF pages zoom as one document plane: a single scale + pan transform
+wrapped around the container that holds every page. Selection math runs in
+the plane's *layout* space — the unzoomed, unpanned coordinate space inside
+that transform — and the gesture handlers already receive their touch
+positions in exactly that space (Compose inverse-maps pointer events through
+the zoom layer). But the plane's own measured coordinates were captured
+*outside* the zoom layer, so every page slot rect came back **already zoomed
+and panned**. At 100% zoom the two spaces coincide and everything looks
+correct; at any other zoom level (or after panning) touches and slots were
+mapped through different transforms, so long-presses hit the wrong words or
+nothing at all, handle grabs were never detected (the zoom claim swallowed
+them), and the Copy/Translate toolbar was shifted off the selection by the
+zoom being applied twice.
+
+## What's fixed
+
+- **One space for all selection math.** The plane's coordinates are now
+  measured inside the zoom layer, from the same space the touch positions
+  arrive in. Word hit-testing, drag extension, handle grabbing and the
+  toolbar anchors all agree at zoom 100%, 150%, 200% and beyond — and no
+  amount of repeated zooming or panning can desynchronise them, because the
+  zoom transform simply never enters the equation any more.
+- **The Copy/Translate toolbar tracks zoom correctly.** Its screen anchor
+  now goes through one shared, unit-tested plane→viewport conversion
+  (`PdfZoomMath.planeToViewport`) instead of an ad-hoc copy that applied the
+  zoom a second time. The toolbar and the "Copied" pill stay attached to the
+  selection at every zoom level and pan offset.
+- **Handles keep their 44 dp touch target on screen.** The invisible grab
+  disc around each handle was defined in layout pixels, so while zoomed in
+  it grew over the neighbouring text and swallowed long-presses meant to
+  start a fresh selection. The disc is now divided out by the zoom, keeping
+  exactly the same 44 dp size on screen at every zoom level — grabbing a
+  handle stays easy, and long-pressing beside it works normally.
+- **Zoom math pinned by tests.** New unit tests prove the plane→viewport
+  mapping round-trips exactly at every zoom/pan, that a pinch step keeps the
+  content under the anchor stationary, that repeated zoom steps accumulate
+  without drift, and that the grab disc keeps a constant on-screen size.
+
+Nothing else changed: no new permissions, no new dependencies, no UI or
+theme changes, and the previously fixed selection alignment and blank-space
+behaviour are untouched. Same 1.4.1 feature set (`versionName` 1.4.1,
+`versionCode` 11).
+
 # READR 1.4.1.1 — selection that lands exactly where you touch
 
 The 1.4.1 selection work made selection stable; this build makes it exact.
