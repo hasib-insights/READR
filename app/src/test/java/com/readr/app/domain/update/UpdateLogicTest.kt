@@ -60,6 +60,54 @@ class UpdateLogicTest {
         assertFalse(UpdateLogic.isNewer("release-candidate", "1.2.0"))
     }
 
+    // --- the 1.4.1 / v1.4.1.1 update loop regression -------------------------
+
+    @Test
+    fun `hotfix tag newer than the installed base version does prompt`() {
+        // The v1.4.1.1 hotfix APK shipped with versionName still "1.4.1", so
+        // before the fix the app prompted for it on every launch. The
+        // comparison itself is correct — a 4-component tag IS newer — which
+        // is why the hotfix build must carry a matching versionName bump.
+        assertTrue(UpdateLogic.isNewer("v1.4.1.1", "1.4.1"))
+    }
+
+    @Test
+    fun `installed hotfix version or newer stops the prompt`() {
+        assertFalse(UpdateLogic.isNewer("v1.4.1.1", "1.4.1.1"))
+        assertFalse(UpdateLogic.isNewer("v1.4.1.1", "1.4.2")) // shipped newer than the hotfix tag
+        assertFalse(UpdateLogic.isNewer("v1.4.2", "1.4.2"))
+    }
+
+    // --- shouldPrompt: the complete decision ---------------------------------
+
+    @Test
+    fun `prompt fires only for a genuinely newer, not dismissed release`() {
+        assertTrue(UpdateLogic.shouldPrompt("v1.4.2", "1.4.1", null))
+        assertTrue(UpdateLogic.shouldPrompt("v1.4.2", "1.4.1", "v1.3.0")) // dismissed an older one
+    }
+
+    @Test
+    fun `an already dismissed release never prompts again`() {
+        // The exact loop the user reported: "Later" only silenced the
+        // dialog for the session, so every restart re-showed it.
+        assertFalse(UpdateLogic.shouldPrompt("v1.4.1.1", "1.4.1", "v1.4.1.1"))
+        assertFalse(UpdateLogic.shouldPrompt("v1.4.2", "1.4.1", "v1.4.2"))
+    }
+
+    @Test
+    fun `a newer release re-prompts after an older one was dismissed`() {
+        assertTrue(UpdateLogic.shouldPrompt("v1.4.2", "1.4.1", "v1.4.1.1"))
+        assertTrue(UpdateLogic.shouldPrompt("v1.4.2.1", "1.4.2", "v1.4.2"))
+    }
+
+    @Test
+    fun `dismissal cannot suppress a prompt for the same version`() {
+        // Dismissing must never silence a not-newer check on its own — the
+        // comparison still has to pass.
+        assertFalse(UpdateLogic.shouldPrompt("v1.4.1", "1.4.1", "v1.3.0"))
+        assertFalse(UpdateLogic.shouldPrompt("v1.3.0", "1.4.1", "v1.3.0"))
+    }
+
     // --- formatReleaseNotes -------------------------------------------------
 
     @Test

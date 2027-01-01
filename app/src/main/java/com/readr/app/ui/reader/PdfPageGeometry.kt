@@ -67,19 +67,22 @@ internal class PdfPageGeometry private constructor(
 }
 
 /**
- * The two handle anchor points of a selection, in PAGE POINTS: the start
- * handle sits on the top-left corner of the first selected word, the end
- * handle on the top-right corner of the last selected word. Kept here so
- * the drawn handles and the zoom-safe hit test below use one definition.
+ * The two handle anchor points of a selection, in PAGE POINTS. Both anchors
+ * sit at the BOTTOM edge of the selection's outermost word — the start
+ * handle at the bottom-left corner of the first selected word, the end
+ * handle at the bottom-right corner of the last selected word — so both
+ * teardrops hang BELOW the selected text, like the standard Android text
+ * selection look. Kept here so the drawn handles and the zoom-safe hit test
+ * below use one definition.
  */
 internal fun PdfSelection.startAnchorPagePoint(): Offset {
     val (b0, _) = pageText.endBoxes(firstWord, lastWord)
-    return Offset(b0.left, b0.top)
+    return Offset(b0.left, b0.bottom)
 }
 
 internal fun PdfSelection.endAnchorPagePoint(): Offset {
     val (_, b1) = pageText.endBoxes(firstWord, lastWord)
-    return Offset(b1.right, b1.top)
+    return Offset(b1.right, b1.bottom)
 }
 
 /** Slot-pixel anchor of the start handle for [selection] on its page. */
@@ -90,9 +93,20 @@ internal fun PdfSelection.startAnchorSlot(geom: PdfPageGeometry): Offset =
 internal fun PdfSelection.endAnchorSlot(geom: PdfPageGeometry): Offset =
     geom.toSlot(endAnchorPagePoint())
 
-/** Reusable point-in-disc check for the zoom-safe handle grab test. */
+/** Reusable point-in-disc check for zoom-safe grab tests. */
 internal fun Offset.isWithinDisc(centre: Offset, radius: Float): Boolean {
     val dx = x - centre.x
     val dy = y - centre.y
     return dx * dx + dy * dy <= radius * radius
+}
+
+/**
+ * Reusable point-in-box check: the handle grab test compares against the
+ * handle's touch box, whose rectangle (unlike a disc) matches the drawn
+ * touch surface exactly — corners included — at every zoom level.
+ */
+internal fun Offset.isWithinBox(centre: Offset, halfExtent: Float): Boolean {
+    val dx = kotlin.math.abs(x - centre.x)
+    val dy = kotlin.math.abs(y - centre.y)
+    return dx <= halfExtent && dy <= halfExtent
 }

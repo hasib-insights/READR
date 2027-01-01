@@ -651,11 +651,18 @@ private fun SelectableText(
             val firstBox = remember(l, range) { SelectionMath.charBox(l, range.first) }
             val lastBox = remember(l, range) { SelectionMath.charBox(l, range.last) }
 
+            // Both handles hang BELOW the selected text, teardrops pointing
+            // up at the bottom corners of the first / last selected
+            // character — the standard Android selection look, identical to
+            // the PDF reader. The drag base IS the anchor, so the point the
+            // user grabs is the point that tracks the finger.
+            val startAnchor = Offset(firstBox.left, firstBox.bottom)
+            val endAnchor = Offset(lastBox.right, lastBox.bottom)
             SelectionHandle(
-                anchor = Offset(firstBox.left, firstBox.top),
+                anchor = startAnchor,
                 isStart = true,
                 onDragStarted = {
-                    dragBase = Offset(firstBox.left, (firstBox.top + firstBox.bottom) / 2f)
+                    dragBase = startAnchor
                     dragAccumulated = Offset.Zero
                 },
                 onDrag = { delta ->
@@ -666,10 +673,10 @@ private fun SelectableText(
                 onDragEnded = { dragBase = null },
             )
             SelectionHandle(
-                anchor = Offset(lastBox.right, lastBox.top),
+                anchor = endAnchor,
                 isStart = false,
                 onDragStarted = {
-                    dragBase = Offset(lastBox.right, (lastBox.top + lastBox.bottom) / 2f)
+                    dragBase = endAnchor
                     dragAccumulated = Offset.Zero
                 },
                 onDrag = { delta ->
@@ -680,8 +687,9 @@ private fun SelectableText(
                 onDragEnded = { dragBase = null },
             )
 
-            // The toolbar floats just below the last selected line.
-            val padPx = with(density) { 6.dp.toPx() }
+            // The toolbar floats just below the last selected line, clearing
+            // the handles that hang under it.
+            val padPx = with(density) { 34.dp.toPx() }
             val lastRect = rects.lastOrNull() ?: lastBox
             SelectionToolbar(
                 onCopy = onCopy,

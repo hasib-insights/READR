@@ -43,6 +43,21 @@ object UpdateLogic {
     }
 
     /**
+     * The complete update decision, kept pure for unit tests:
+     *
+     *  1. the release tag must be strictly newer than the installed
+     *     [currentVersion] (the versionName read from PackageManager — the
+     *     versionCode only gates installability, GitHub releases carry no
+     *     versionCode, so the tag is the source of truth);
+     *  2. the tag must not be the exact release the user already answered
+     *     "Later" to in a previous session — otherwise every app restart
+     *     re-prompts for the same version forever (the 1.4.1 → v1.4.1.1
+     *     hotfix loop). A genuinely newer tag re-prompts as normal.
+     */
+    fun shouldPrompt(latestTag: String, currentVersion: String, dismissedTag: String?): Boolean =
+        isNewer(latestTag, currentVersion) && latestTag != dismissedTag
+
+    /**
      * Turns the markdown release body into plain text for the update dialog:
      * headings lose their marks, links collapse to their label, emphasis and
      * code ticks are dropped, and "-" bullets become "•". Empty lines are

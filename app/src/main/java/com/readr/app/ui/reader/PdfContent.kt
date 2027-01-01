@@ -313,8 +313,11 @@ fun PdfContent(
                         ?.index ?: -1
                 }
 
-        val handleDiscPx = with(LocalDensity.current) {
+        val handleHalfPx = with(LocalDensity.current) {
             (SELECTION_HANDLE_TOUCH_DP / 2f).dp.toPx()
+        }
+        val handleDropPx = with(LocalDensity.current) {
+            SELECTION_HANDLE_CENTER_DROP_DP.dp.toPx()
         }
         val driver = remember(content, mode, targetWidth) {
             object : PdfSelectionDriver {
@@ -394,15 +397,19 @@ fun PdfContent(
                     val slot = slotOf(page) ?: return false
                     val start = planePoint(page, sel.startAnchorSlot(geom))
                     val end = planePoint(page, sel.endAnchorSlot(geom))
-                    // The touch disc is defined in SCREEN pixels: divide it
-                    // out so the 44 dp grab target stays 44 dp ON SCREEN at
-                    // every zoom level. In layout space an uncorrected disc
-                    // grows with the zoom — a handle grabbed while zoomed in
-                    // would swallow long-presses meant to start a fresh
-                    // selection on the text around it.
-                    val grabRadius = handleDiscPx / zoom.value.coerceAtLeast(PDF_MIN_ZOOM)
-                    return planePos.isWithinDisc(start, grabRadius) ||
-                        planePos.isWithinDisc(end, grabRadius)
+                    // The grab area is the handle's own touch box, in PLANE
+                    // LAYOUT space — exactly the rectangle that is drawn, so
+                    // grab area and touch surface coincide at every zoom
+                    // level. (The previous 44 dp screen disc shrank as
+                    // 1/zoom in plane space while the drawn dot grew with
+                    // the zoom: past ~140% the dot visually escaped its own
+                    // grab area, and grabbing a handle while zoomed in was
+                    // swallowed by the zoom claim and restarted the
+                    // selection instead.) The box already measures 48 dp on
+                    // screen at zoom 1, so the standard touch-target size
+                    // holds without any zoom correction.
+                    return planePos.isWithinBox(start + Offset(0f, handleDropPx), handleHalfPx) ||
+                        planePos.isWithinBox(end + Offset(0f, handleDropPx), handleHalfPx)
                 }
 
                 override fun clear() {
@@ -517,6 +524,10 @@ fun PdfContent(
         val sel = selection.value
         if (sel != null) {
             val margin = with(LocalDensity.current) { 8.dp.toPx() }
+            // Room the hanging handles need below the last selected line,
+            // in screen pixels — they are drawn in plane space, so on
+            // screen they scale with the zoom.
+            val handleClearPx = with(LocalDensity.current) { 22.dp.toPx() } * zoom.value
             SelectionToolbar(
                 onCopy = ::copySelection,
                 onTranslate = ::translateSelection,
@@ -543,7 +554,16 @@ fun PdfContent(
                             val topAnchor = toScreen(Offset(b0.left, b0.top))
                             val bottomAnchor = toScreen(Offset(b1.right, b1.bottom))
                             val aboveY = topAnchor.y - toolbarSize.value.height - margin
-                            val y = if (aboveY >= margin) aboveY else bottomAnchor.y + margin
+                            // Below the selection the toolbar must clear the
+                            // handles hanging under the last line.
+                            val y = if (aboveY >= margin) {
+                                aboveY
+                            } else {
+                                bottomAnchor.y + handleClearPx
+                            }.coerceIn(
+                                margin,
+                                (viewportHpx - toolbarSize.value.height - margin).coerceAtLeast(margin),
+                            )
                             val x = topAnchor.x.coerceIn(
                                 margin,
                                 (viewportWpx - toolbarSize.value.width - margin).coerceAtLeast(margin),
@@ -571,7 +591,7 @@ fun PdfContent(
                             )
                             IntOffset(
                                 screen.x.roundToInt().coerceIn(0, (viewportWpx - 120.dp.roundToPx()).coerceAtLeast(0)),
-                                (screen.y + 12.dp.roundToPx()).roundToInt(),
+                                (screen.y + handleClearPx).roundToInt(),
                             )
                         }
                     },
@@ -671,11 +691,18 @@ private fun Modifier.pdfPlaneGestures(
             }
             event.changes.forEach { it.consume() }
             if (selecting) {
-                val pos = event.changes.firstOrNull { it.pressed }?.position ?: continue
-                driver?.onExtend(pos)
-                continue
+                if (pressed > 1) {
+                    // A second finger landed mid-drag: the user is pinching,
+                    // not extending. Hand the gesture to the zoom path so
+                    // pinch and selection never fight over one pointer.
+                    selecting = false
+                    transforming = true
+                } else {
+                    val pos = event.changes.firstOrNull { it.pressed }?.position ?: continue
+                    driver?.onExtend(pos)
+                    continue
+                }
             }
-            if (pressed > 1) transforming = true
             val zoomChange = event.calculateZoom()
             val panChange = event.calculatePan()
             val oldScale = zoom.value
@@ -849,18 +876,23 @@ private fun PdfPageView(
                         drawRect(SelectionHighlight, topLeft = rect.topLeft, size = rect.size)
                     }
                 }
-                var edgeBase by remember(sel) { mutableStateOf<Offset?>(null) }
-                var edgeAccumulated by remember(sel) { mutableStateOf(Offset.Zero) }
-                val (b0, b1) = remember(sel) { sel.pageText.endBoxes(sel.firstWord, sel.lastWord) }
+                var edgeBase by remember { mutableStateOf<Offset?>(null) }
+                var edgeAccumulated by remember { mutableStateOf(Offset.Zero) }
+                // Deliberately NOT keyed by [sel]: every edge adjustment
+                // replaces the selection object, and a sel-keyed remember
+                // would reset the drag base after the first step — the
+                // handle would move once and then freeze for the rest of
+                // the drag. onDragStarted clears them instead.
                 val startAnchor = geometry.toSlot(sel.startAnchorPagePoint())
                 val endAnchor = geometry.toSlot(sel.endAnchorPagePoint())
-                val startBase = geometry.toSlot(Offset(b0.left, (b0.top + b0.bottom) / 2f))
-                val endBase = geometry.toSlot(Offset(b1.right, (b1.top + b1.bottom) / 2f))
+                // The drag base IS the anchor: the point the user grabs
+                // (the bottom corner under the teardrop) is the point that
+                // tracks the finger, so the edge never jumps at grab time.
                 SelectionHandle(
                     anchor = startAnchor,
                     isStart = true,
                     onDragStarted = {
-                        edgeBase = startBase
+                        edgeBase = startAnchor
                         edgeAccumulated = Offset.Zero
                     },
                     onDrag = { delta ->
@@ -874,7 +906,7 @@ private fun PdfPageView(
                     anchor = endAnchor,
                     isStart = false,
                     onDragStarted = {
-                        edgeBase = endBase
+                        edgeBase = endAnchor
                         edgeAccumulated = Offset.Zero
                     },
                     onDrag = { delta ->

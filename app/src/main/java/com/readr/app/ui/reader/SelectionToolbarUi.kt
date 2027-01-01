@@ -54,11 +54,28 @@ internal val SelectionAccent = Color(0xFF9DBE8C)
 internal val SelectionHandleAccent = Color(0xFF5B9BE8)
 
 /**
- * Side of the invisible touch disc around each selection handle, in dp.
- * The plane gesture handler uses half of it as the grab radius so a press
- * anywhere on the disc belongs to the handle — never to a fresh long-press.
+ * Side of the invisible touch box around each selection handle, in dp.
+ * The plane gesture handler uses the same rectangle (via the shared
+ * constants below) so a press anywhere on the box belongs to the handle —
+ * never to a fresh long-press — and the grab area equals the drawn touch
+ * surface at every zoom level.
  */
-internal const val SELECTION_HANDLE_TOUCH_DP = 44
+internal const val SELECTION_HANDLE_TOUCH_DP = 48
+
+/**
+ * How far the touch box's centre sits BELOW the selection edge (the tip the
+ * stem points at). Both handles hang under the selected text; shifting the
+ * box centre down keeps the visible dot fully inside the touchable area
+ * while still covering the text just above the edge.
+ */
+internal const val SELECTION_HANDLE_CENTER_DROP_DP = 2
+
+/**
+ * Top offset of the teardrop inside the touch box, in dp: the stem starts
+ * exactly on the selection edge (half box − center drop) and the dot hangs
+ * below it, fully inside the box.
+ */
+internal const val SELECTION_HANDLE_DOT_TOP_DP = (SELECTION_HANDLE_TOUCH_DP / 2) - SELECTION_HANDLE_CENTER_DROP_DP
 
 /**
  * The selection toolbar: exactly Copy and Translate — small, dark, sage
@@ -129,14 +146,15 @@ private fun ToolbarDivider() {
 }
 
 /**
- * One selection handle: blue dot with a stem whose tip lands exactly on the
- * selection edge. [anchor] is in the caller's local pixel coordinates (top
- * of the first / last selected character box); drag deltas are reported in
- * the same space so the caller can extend the selection.
+ * One selection handle: a blue teardrop whose stem tip lands exactly on the
+ * selection edge and whose dot hangs BELOW the selected text — the standard
+ * Android selection look, identical for both the start and the end handle.
+ * [anchor] is in the caller's local pixel coordinates (bottom edge of the
+ * first / last selected character box); drag deltas are reported in the same
+ * space so the caller can extend the selection.
  *
- * The visible dot is 16 dp, but the touch area is a 44 dp disc centred on
- * the selection edge — twice the forgiving range of the old bottom-hung
- * box, so grabbing and dragging an edge is easy while the visual stays
+ * The visible dot is 16 dp, but the touch surface is a 48 dp box around the
+ * teardrop, so grabbing and dragging an edge is easy while the visual stays
  * minimal.
  */
 @Composable
@@ -147,14 +165,21 @@ fun SelectionHandle(
     onDragStarted: () -> Unit = {},
     onDragEnded: () -> Unit = {},
 ) {
-    val hitPx = with(LocalDensity.current) { SELECTION_HANDLE_TOUCH_DP.dp.toPx() }
+    val touchPx = with(LocalDensity.current) { SELECTION_HANDLE_TOUCH_DP.dp.toPx() }
+    val dropPx = with(LocalDensity.current) { SELECTION_HANDLE_CENTER_DROP_DP.dp.toPx() }
     val anchorX = anchor.x
     val anchorY = anchor.y
     Box(
         Modifier
-            // Touch disc centred on the selection edge.
-            .offset { IntOffset((anchorX - hitPx / 2).roundToInt(), (anchorY - hitPx / 2).roundToInt()) }
-            .size(44.dp)
+            // Touch box: centred horizontally on the edge, centre shifted
+            // slightly below it so the hanging dot stays inside the box.
+            .offset {
+                IntOffset(
+                    (anchorX - touchPx / 2).roundToInt(),
+                    (anchorY + dropPx - touchPx / 2).roundToInt(),
+                )
+            }
+            .size(SELECTION_HANDLE_TOUCH_DP.dp)
             .pointerInput(isStart) {
                 detectDragGestures(
                     onDragStart = { onDragStarted() },
@@ -166,28 +191,31 @@ fun SelectionHandle(
                     onDragCancel = { onDragEnded() },
                 )
             },
-        contentAlignment = Alignment.Center,
     ) {
-        // Stem tip stays on the edge: start dot hangs below it, end dot
-        // sits above it.
-        HandleDot(isStart, Modifier.offset(y = if (isStart) 8.dp else (-8).dp))
+        // Both handles hang below the edge: stem from the tip, dot under it.
+        HandleDot(
+            modifier = Modifier.offset(
+                x = ((SELECTION_HANDLE_TOUCH_DP - 16) / 2).dp,
+                y = SELECTION_HANDLE_DOT_TOP_DP.dp,
+            ),
+        )
     }
 }
 
 @Composable
-private fun HandleDot(isStart: Boolean, modifier: Modifier = Modifier) {
+private fun HandleDot(modifier: Modifier = Modifier) {
     Canvas(modifier.size(16.dp)) {
         val stroke = 1.6.dp.toPx()
         drawLine(
             SelectionHandleAccent,
-            start = Offset(size.width / 2f, if (isStart) 0f else size.height),
+            start = Offset(size.width / 2f, 0f),
             end = Offset(size.width / 2f, size.height * 0.62f),
             strokeWidth = stroke,
         )
         drawCircle(
             SelectionHandleAccent,
             radius = size.minDimension / 2f,
-            center = Offset(size.width / 2f, if (isStart) size.height * 0.66f else size.height * 0.34f),
+            center = Offset(size.width / 2f, size.height * 0.66f),
         )
     }
 }

@@ -46,8 +46,11 @@ sealed class UpdateUiState {
  * only downloaded when the user taps "Update now". A finished APK stays in
  * cache and is reused if the user backs out of the installer and tries again.
  *
- * "Later" suppresses every prompt for the rest of the process — the check is
- * not repeated and the dialog is not shown again until the app is restarted.
+ * "Later" suppresses every prompt for the rest of the process AND records
+ * the offered release tag in a tiny private preference file: without the
+ * persisted part, every app restart re-showed the same dialog for a release
+ * the user had already declined (the 1.4.1 → v1.4.1.1 update loop). A
+ * strictly newer release re-prompts as normal.
  *
  * Application data (bookshelf, reading positions, preferences) is untouched:
  * the install is a normal same-signature, same-applicationId update.
@@ -70,6 +73,21 @@ class UpdateManager(appContext: Context) {
     /** Set by "Later"; every prompt is suppressed until the process restarts. */
     @Volatile private var sessionDismissed = false
 
+    /**
+     * Tag of the release currently offered in the dialog, so "Later" can
+     * persist exactly what the user declined — and only that release stays
+     * quiet across restarts.
+     */
+    @Volatile private var offeredTag: String? = null
+
+    /**
+     * Release the user already answered "Later" to, persisted across
+     * restarts. Kept in its own private SharedPreferences (not the DataStore
+     * preferences) because it is update bookkeeping, not a user setting.
+     */
+    private val updatePrefs =
+        appContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+
     private var downloadJob: Job? = null
 
     /**
@@ -87,11 +105,15 @@ class UpdateManager(appContext: Context) {
                 val dto = fetchLatestRelease()
                 val asset = dto?.let { GitHubReleases.apkAsset(it) }
                 val newer = dto != null && asset != null && !dto.draft && !dto.prerelease &&
-                    UpdateLogic.isNewer(dto.tagName, currentVersionName)
+                    UpdateLogic.shouldPrompt(
+                        dto.tagName, currentVersionName,
+                        updatePrefs.getString(KEY_DISMISSED_TAG, null),
+                    )
                 _state.value = if (newer && dto != null && asset != null) {
+                    offeredTag = dto.tagName
                     UpdateUiState.Available(toUpdateRelease(dto, asset))
                 } else {
-                    UpdateUiState.Idle // already current, or nothing usable: stay quiet
+                    UpdateUiState.Idle // already current, dismissed, or nothing usable: stay quiet
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -101,9 +123,13 @@ class UpdateManager(appContext: Context) {
         }
     }
 
-    /** "Later": suppresses the prompt for the rest of this app session. */
+    /** "Later": suppresses the prompt for the rest of this app session AND
+     *  for this exact release across restarts. A newer release re-prompts. */
     fun onLater() {
         sessionDismissed = true
+        offeredTag?.let { tag ->
+            updatePrefs.edit().putString(KEY_DISMISSED_TAG, tag).apply()
+        }
         downloadJob?.cancel()
         downloadJob = null
         _state.value = UpdateUiState.Idle
@@ -298,5 +324,7 @@ class UpdateManager(appContext: Context) {
         private const val USER_AGENT = "READR-Android-update-checker"
         private const val UPDATE_FILE = "READR-update.apk"
         private const val APK_MIME = "application/vnd.android.package-archive"
+        private const val UPDATE_PREFS = "readr_update"
+        private const val KEY_DISMISSED_TAG = "dismissed_release_tag"
     }
 }
