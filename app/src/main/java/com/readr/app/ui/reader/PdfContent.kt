@@ -492,7 +492,15 @@ private fun Modifier.pdfPlaneGestures(
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val pressed = event.changes.count { it.pressed }
-            if (pressed == 0) break
+            if (pressed == 0) {
+                // A finished selection gesture is NOT a tap: swallow the
+                // release so the tap detector cannot read it as "tap
+                // outside" and wipe the selection the finger just placed.
+                // Paths that never claimed the pointer (phase 1) still leave
+                // the up unconsumed, so taps and double-taps keep working.
+                if (selecting) event.changes.forEach { it.consume() }
+                break
+            }
             event.changes.forEach { it.consume() }
             if (selecting) {
                 val pos = event.changes.firstOrNull { it.pressed }?.position ?: continue

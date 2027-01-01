@@ -1,3 +1,43 @@
+# READR 1.4.1 — smoother, stable text selection
+
+Selecting text now feels the way it should: press, adjust, lift — and the
+selection stays until you tap away.
+
+## What's new
+
+- **Selection survives its own release.** The previous build had a gesture
+  flaw: lifting the finger after a long-press was also read as a "tap
+  outside", which instantly wiped the word it had just selected. Both the
+  text readers (EPUB/DOCX/TXT) and the PDF reader now tell a real tap from
+  a finished selection gesture, so a selection — single word, sentence or
+  multi-line — stays put when you let go, while you use the toolbar, and
+  while you drag the handles. It clears only on a genuine tap outside the
+  selection, a page turn, or an explicit Copy/Translate hand-off.
+- **Light blue selection highlight.** The sage wash is replaced by a soft,
+  light blue that is clearly visible on warm cream paper and in dark
+  themes, while the text under it stays readable.
+- **Bigger, forgiving selection handles.** The visible dots grow slightly
+  (16 dp) and turn a quiet blue to match the highlight; the touch area
+  around each selection edge doubles to a 44 dp disc centred on the edge,
+  so grabbing and dragging the start or end of a selection is much easier
+  without adding any visual clutter.
+- **The toolbar owns its own touches.** Tapping the Copy/Translate bar's
+  padding, divider or edges used to fall through to the page and deselect
+  the text. The bar now swallows taps on its whole body; the Copy and
+  Translate buttons behave exactly as before.
+
+## Notes
+
+- Nothing else changed: scrolling, page navigation, pinch zoom, the
+  brightness gesture, bookmarks, reading themes, file loading, the
+  bookshelf and the Paper Studio are untouched, and no dependency was
+  added or removed (versionCode 9).
+- If Google Play Protect flags READR on install, that verdict is about the
+  APK's unknown-developer reputation (and READR's update-installer
+  permission), not this change: v1.4.0 added no permissions and no
+  libraries. Play Protect's own "Details → report this app as fine" flow is
+  the right way to clear a false positive; do not disable protection.
+
 # READR 1.4.0 — text selection, copy & Google Translate
 
 Select, copy and translate while reading — with a real text layer in PDFs.

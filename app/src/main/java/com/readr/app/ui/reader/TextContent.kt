@@ -4,8 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -135,10 +136,11 @@ internal data class BlockSelection(val blockIndex: Int, val start: Int, val end:
  * (TXT streams paragraphs from disk on demand).
  *
  * Text selection: long-press selects the word under the finger, dragging
- * extends it across lines, the two sage handles fine-tune the edges — in
- * both reading modes. The small toolbar near the selection offers exactly
- * Copy and Translate; plain drags still scroll/turn pages, taps still
- * toggle the chrome.
+ * extends it across lines, the two blue handles fine-tune the edges — in
+ * both reading modes. The selection survives its own release and stays put
+ * while the toolbar is used; it clears only on a genuine tap outside the
+ * selection, a page turn or an explicit Copy/Translate hand-off. Plain
+ * drags still scroll/turn pages, quick taps still toggle the chrome.
  */
 @Composable
 fun TextContent(
@@ -313,7 +315,7 @@ fun TextContent(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onTap = { tapWhenSelected() }) },
+                .readerTap(tapWhenSelected),
             contentPadding = PaddingValues(
                 start = margin, end = margin, top = 72.dp, bottom = 140.dp,
             ),
@@ -395,6 +397,37 @@ private data class SelectionCallbacks(
     val extend: (Int, Int) -> Unit,
     val edge: (Int, Boolean, Int) -> Unit,
 )
+
+/**
+ * Tap-only gesture for the reading surface, selection-aware. A quick, still,
+ * unconsumed tap fires [onTap]; everything else never counts as a tap:
+ *
+ *  - scrolls and drags (movement beyond touch slop, or consumed changes),
+ *  - taps on controls (toolbar buttons consume the release themselves),
+ *  - multi-touch,
+ *  — and above all the release after a long-press: it lasts longer than the
+ *    system long-press timeout, so the selection the finger just placed
+ *    survives lifting the finger. Plain detectTapGestures reads that same
+ *    release as a tap and instantly cleared the word the user selected.
+ */
+private fun Modifier.readerTap(onTap: () -> Unit): Modifier = pointerInput(onTap) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val downTime = System.currentTimeMillis()
+        val slop = viewConfiguration.touchSlop
+        var isTap = true
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) isTap = false
+            if (event.changes.count { it.pressed } > 1) isTap = false
+            if (event.changes.none { it.pressed }) break
+            val change = event.changes.first { it.pressed }
+            if ((change.position - down.position).getDistance() > slop) isTap = false
+        }
+        val quick = System.currentTimeMillis() - downTime < viewConfiguration.longPressTimeoutMillis
+        if (isTap && quick) onTap()
+    }
+}
 
 @Composable
 private fun BlockItem(
@@ -626,8 +659,9 @@ private fun SelectableText(
                     dragAccumulated = Offset.Zero
                 },
                 onDrag = { delta ->
+                    val base = dragBase ?: return@SelectionHandle
                     dragAccumulated += delta
-                    callbacks.edge(index, true, l.getOffsetForPosition(dragBase!! + dragAccumulated))
+                    callbacks.edge(index, true, l.getOffsetForPosition(base + dragAccumulated))
                 },
                 onDragEnded = { dragBase = null },
             )
@@ -639,8 +673,9 @@ private fun SelectableText(
                     dragAccumulated = Offset.Zero
                 },
                 onDrag = { delta ->
+                    val base = dragBase ?: return@SelectionHandle
                     dragAccumulated += delta
-                    callbacks.edge(index, false, l.getOffsetForPosition(dragBase!! + dragAccumulated))
+                    callbacks.edge(index, false, l.getOffsetForPosition(base + dragAccumulated))
                 },
                 onDragEnded = { dragBase = null },
             )
@@ -723,7 +758,7 @@ private fun TextPageView(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+            .readerTap(onTap)
             .padding(start = margin, end = margin, top = 72.dp, bottom = 140.dp),
     ) {
         blockIndices.forEach { index ->

@@ -257,6 +257,14 @@ per-document reading statistics.
 
 ## Release history
 
+- **1.4.1** (2027-01-01) — smoother, stable text selection. A finished
+  selection no longer clears itself when the finger lifts (the release was
+  previously misread as a "tap outside"), taps on the Copy/Translate bar's
+  body no longer deselect the text, the highlight is now a soft light blue
+  that reads well on cream paper and dark themes, and each selection edge
+  gained a larger 44 dp touch disc around a slightly bigger blue dot.
+  No new permissions, no new libraries; scrolling, zoom, page navigation
+  and themes untouched. ([notes](docs/RELEASE_NOTES.md))
 - **1.4.0** (2026-12-28) — text selection, copy & Google Translate.
   Character-level selection with drag handles in every format and both
   reading modes; a real PDF text layer (pdfbox-android) so selection

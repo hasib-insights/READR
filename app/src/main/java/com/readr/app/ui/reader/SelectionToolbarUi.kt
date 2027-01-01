@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,20 +34,32 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-/** Soft sage highlight behind the selected characters. */
-internal val SelectionHighlight = Color(0x2E7A9B76)
+/**
+ * Soft light-blue wash behind the selected characters — clearly visible on
+ * cream paper and dark themes alike while the glyphs stay readable.
+ */
+internal val SelectionHighlight = Color(0x66A8D2FF)
 
 /** Dark warm toolbar so it reads on both the paper and the PDF themes. */
 internal val SelectionBarBg = Color(0xE61C1A17)
 internal val SelectionBarFg = Color(0xFFD8CFBC)
 
-/** Sage accent for the toolbar actions and handles. */
+/** Sage accent for the toolbar actions. */
 internal val SelectionAccent = Color(0xFF9DBE8C)
+
+/**
+ * Soft blue for the selection handles — coherent with the highlight and
+ * quiet on both the paper and the PDF themes.
+ */
+internal val SelectionHandleAccent = Color(0xFF5B9BE8)
 
 /**
  * The selection toolbar: exactly Copy and Translate — small, dark, sage
  * accent, nothing else. Shown near the selection, hidden as soon as the
- * selection clears.
+ * selection clears. The toolbar owns every touch on its own body (padding,
+ * divider, edges): taps there must never fall through to the reading
+ * surface, where they would be read as "tap outside" and wipe the very
+ * selection the user is working with.
  */
 @Composable
 fun SelectionToolbar(
@@ -58,7 +71,7 @@ fun SelectionToolbar(
         shape = RoundedCornerShape(14.dp),
         color = SelectionBarBg,
         shadowElevation = 8.dp,
-        modifier = modifier,
+        modifier = modifier.pointerInput(Unit) { detectTapGestures(onTap = { }) },
     ) {
         Row(
             Modifier
@@ -109,10 +122,15 @@ private fun ToolbarDivider() {
 }
 
 /**
- * One selection handle: sage dot with a stem pointing up at the selection
- * edge. [anchor] is in the caller's local pixel coordinates (top of the
- * first / last selected character box); drag deltas are reported in the
- * same space so the caller can extend the selection.
+ * One selection handle: blue dot with a stem whose tip lands exactly on the
+ * selection edge. [anchor] is in the caller's local pixel coordinates (top
+ * of the first / last selected character box); drag deltas are reported in
+ * the same space so the caller can extend the selection.
+ *
+ * The visible dot is 16 dp, but the touch area is a 44 dp disc centred on
+ * the selection edge — twice the forgiving range of the old bottom-hung
+ * box, so grabbing and dragging an edge is easy while the visual stays
+ * minimal.
  */
 @Composable
 fun SelectionHandle(
@@ -122,16 +140,14 @@ fun SelectionHandle(
     onDragStarted: () -> Unit = {},
     onDragEnded: () -> Unit = {},
 ) {
-    val density = LocalDensity.current
-    val dotPx = with(density) { 14.dp.toPx() }
-    val stemPx = with(density) { 8.dp.toPx() }
+    val hitPx = with(LocalDensity.current) { 44.dp.toPx() }
     val anchorX = anchor.x
     val anchorY = anchor.y
     Box(
         Modifier
-            // The stem tip touches the selection edge; the dot hangs below.
-            .offset { IntOffset((anchorX - dotPx / 2).roundToInt(), (anchorY - stemPx).roundToInt()) }
-            .size(36.dp)
+            // Touch disc centred on the selection edge.
+            .offset { IntOffset((anchorX - hitPx / 2).roundToInt(), (anchorY - hitPx / 2).roundToInt()) }
+            .size(44.dp)
             .pointerInput(isStart) {
                 detectDragGestures(
                     onDragStart = { onDragStarted() },
@@ -143,24 +159,26 @@ fun SelectionHandle(
                     onDragCancel = { onDragEnded() },
                 )
             },
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = Alignment.Center,
     ) {
-        HandleDot(isStart)
+        // Stem tip stays on the edge: start dot hangs below it, end dot
+        // sits above it.
+        HandleDot(isStart, Modifier.offset(y = if (isStart) 8.dp else (-8).dp))
     }
 }
 
 @Composable
-private fun HandleDot(isStart: Boolean) {
-    Canvas(Modifier.size(14.dp)) {
+private fun HandleDot(isStart: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(16.dp)) {
         val stroke = 1.6.dp.toPx()
         drawLine(
-            SelectionAccent,
+            SelectionHandleAccent,
             start = Offset(size.width / 2f, if (isStart) 0f else size.height),
             end = Offset(size.width / 2f, size.height * 0.62f),
             strokeWidth = stroke,
         )
         drawCircle(
-            SelectionAccent,
+            SelectionHandleAccent,
             radius = size.minDimension / 2f,
             center = Offset(size.width / 2f, if (isStart) size.height * 0.66f else size.height * 0.34f),
         )
